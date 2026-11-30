@@ -1,0 +1,39 @@
+# 构建产物
+bin/
+obj/
+publish/
+*.dll
+*.exe
+*.pdb
+*.cache
+
+# Visual Studio / Rider
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+_ReSharper*/
+*.DotSettings.user
+
+# .NET
+*.nupkg
+project.lock.json
+project.fragment.lock.json
+artifacts/
+TestResults/
+
+# 本地运行时下载（libVLC 等，首次运行自动获取）
+runtime/
+
+# WorkBuddy 本地状态与工作日志
+.workbuddy/
+
+# 系统临时文件
+Thumbs.db
+Desktop.ini
+*.log
+*.tmp
+.DS_Store

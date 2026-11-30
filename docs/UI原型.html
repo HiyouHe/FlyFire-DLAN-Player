@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlyFire DLAN Player — UI 原型（设计稿，非代码）</title>
+<style>
+:root {
+  --bg: #1E1E1E;
+  --panel: #262626;
+  --control: #1A1A1A;
+  --border: #3C3C3C;
+  --text: #E8E8E8;
+  --text2: #9A9A9A;
+  --accent: #FF6B35;
+  --danger: #E24B4A;
+  --success: #5DCAA5;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #0E0E0E;
+  color: var(--text);
+  font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-size: 13px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px;
+  gap: 14px;
+}
+.demo-bar {
+  width: 1180px; max-width: 100%;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px;
+}
+.demo-bar .label { color: var(--accent); font-weight: 500; margin-right: 6px; }
+.scene-btn {
+  background: transparent; color: var(--text2); border: 1px solid var(--border);
+  border-radius: 5px; padding: 5px 12px; cursor: pointer; font-size: 12px;
+  font-family: inherit;
+}
+.scene-btn:hover { border-color: var(--accent); color: var(--text); }
+.scene-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.demo-bar .hint { color: #6A6A6A; font-size: 11px; margin-left: auto; }
+
+.app-window {
+  position: relative;
+  width: 1180px; max-width: 100%; height: 700px;
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px; overflow: hidden;
+  display: flex; flex-direction: column;
+  box-shadow: 0 18px 50px rgba(0,0,0,.55);
+}
+.titlebar {
+  height: 34px; flex: none; background: #171717;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 12px; border-bottom: 1px solid var(--border);
+}
+.titlebar .brand { display: flex; align-items: center; gap: 8px; }
+.titlebar .brand b { font-weight: 500; }
+.titlebar .ctx { color: var(--text2); font-size: 12px; margin-left: 8px; }
+.flame { width: 16px; height: 16px; }
+.win-btns { display: flex; gap: 14px; color: var(--text2); }
+.win-btns span { cursor: default; }
+
+.menubar {
+  height: 30px; flex: none; display: flex; align-items: center;
+  gap: 20px; padding: 0 14px; border-bottom: 1px solid var(--border);
+  color: #C8C8C8; font-size: 12px;
+}
+.toolbar {
+  height: 40px; flex: none; display: flex; align-items: center; gap: 6px;
+  padding: 0 12px; border-bottom: 1px solid var(--border); background: #1C1C1C;
+}
+.tool {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 9px; border-radius: 4px; color: #C8C8C8; font-size: 12px;
+  font-family: inherit; background: transparent; border: 1px solid transparent; cursor: pointer;
+}
+.tool:hover { background: #303030; color: #fff; border-color: var(--border); }
+.tool.primary { color: var(--accent); border-color: rgba(255,107,53,.45); }
+.tool.primary:hover { background: rgba(255,107,53,.14); color: #fff; border-color: var(--accent); }
+.sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+
+.main-area { flex: 1; display: flex; min-height: 0; }
+.left-panel, .right-panel {
+  flex: none; background: var(--panel); overflow-y: auto;
+}
+.left-panel { width: 210px; border-right: 1px solid var(--border); }
+.right-panel { width: 258px; border-left: 1px solid var(--border); }
+.panel-head {
+  padding: 10px 12px; color: var(--accent); font-weight: 500; font-size: 12px;
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--panel);
+}
+.device {
+  padding: 11px 12px; border-bottom: 1px solid #333; cursor: pointer;
+}
+.device:hover { background: #2E2E2E; }
+.device.active { background: #333; border-left: 3px solid var(--accent); padding-left: 9px; }
+.device .row { display: flex; align-items: center; gap: 8px; }
+.device .name { font-weight: 500; }
+.device .sub { color: var(--text2); font-size: 11px; margin-top: 5px; padding-left: 16px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.on { background: var(--success); }
+.dot.off { background: #6A6A6A; }
+.device.offline { opacity: .55; }
+.panel-foot { padding: 10px 12px; color: var(--accent); font-size: 12px; }
+
+.center-area { flex: 1; min-width: 0; position: relative; background: #000; overflow: hidden; }
+.scene-layer { position: absolute; inset: 0; display: none; }
+.app-window.scene-welcome  .layer-welcome,
+.app-window.scene-browse   .layer-browse,
+.app-window.scene-playing  .layer-playing,
+.app-window.scene-download .layer-download,
+.app-window.scene-fullscreen .layer-playing { display: flex; }
+
+/* Welcome */
+.layer-welcome { flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, #232323, #0A0A0A 70%); gap: 14px; }
+.layer-welcome .logo { width: 64px; height: 64px; }
+.layer-welcome h1 { font-size: 22px; font-weight: 500; letter-spacing: 1px; }
+.layer-welcome p { color: var(--text2); }
+.layer-welcome .ver { position: absolute; bottom: 16px; color: #5A5A5A; font-size: 11px; }
+
+/* Browse */
+.layer-browse { flex-direction: column; }
+.browse-head {
+  height: 42px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 14px; border-bottom: 1px solid var(--border); background: #141414;
+}
+.browse-head .tools { color: var(--text2); font-size: 12px; display: flex; gap: 14px; }
+.grid {
+  flex: 1; overflow-y: auto; padding: 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px; align-content: start;
+}
+.card { background: #1C1C1C; border: 1px solid #2E2E2E; border-radius: 6px; overflow: hidden; cursor: pointer; }
+.card:hover { border-color: var(--accent); }
+.cover { height: 86px; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,.65); font-size: 12px; }
+.cover.c1 { background: linear-gradient(135deg,#3B2A24,#6B3A26); }
+.cover.c2 { background: linear-gradient(135deg,#24303B,#265068); }
+.cover.c3 { background: linear-gradient(135deg,#2E2A3B,#4B3A6B); }
+.cover.c4 { background: linear-gradient(135deg,#2B3B2A,#3E6B35); }
+.cover.c5 { background: linear-gradient(135deg,#3B2A33,#6B3551); }
+.cover.c6 { background: linear-gradient(135deg,#33332A,#6B6235); }
+.card .meta { padding: 8px; }
+.card .meta .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .meta .s { color: var(--text2); font-size: 11px; margin-top: 3px; }
+
+/* Playing */
+.layer-playing { flex-direction: column; background:
+  radial-gradient(ellipse at 30% 30%, rgba(255,107,53,.10), transparent 55%),
+  radial-gradient(ellipse at 75% 70%, rgba(90,120,200,.12), transparent 55%),
+  #050505; align-items: center; justify-content: center; }
+.layer-playing .film { text-align: center; }
+.layer-playing .playring {
+  width: 92px; height: 92px; border: 2px solid rgba(255,255,255,.22);
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  margin: 0 auto 18px;
+}
+.layer-playing .playring svg { width: 34px; height: 34px; fill: rgba(255,255,255,.7); }
+.layer-playing .now { font-size: 12px; color: var(--accent); letter-spacing: 2px; margin-bottom: 8px; }
+.layer-playing .fname { font-size: 24px; font-weight: 500; }
+.layer-playing .fmeta { color: var(--text2); margin-top: 8px; font-size: 12px; }
+.dbl-tip { position: absolute; top: 14px; right: 16px; color: #666; font-size: 11px; }
+
+/* Download */
+.layer-download { flex-direction: column; align-items: center; justify-content: center; background: #141414; }
+.layer-download .box { width: 420px; max-width: 90%; }
+.layer-download h2 { font-size: 17px; font-weight: 500; color: var(--accent); margin-bottom: 8px; }
+.layer-download .desc { color: var(--text2); line-height: 1.7; margin-bottom: 22px; }
+.dl-row { margin-bottom: 20px; }
+.dl-row .lbl { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.dl-row .lbl span:last-child { color: var(--text2); }
+.bar { height: 7px; background: #2A2A2A; border-radius: 4px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
+.layer-download .note { color: #6A6A6A; font-size: 11px; border-top: 1px solid var(--border); padding-top: 12px; }
+
+/* Right list */
+.media-item { padding: 10px 12px; border-bottom: 1px solid #333; cursor: pointer; display: flex; gap: 8px; align-items: center; }
+.media-item:hover { background: #2E2E2E; }
+.media-item.active { background: #332820; border-left: 3px solid var(--accent); padding-left: 9px; }
+.media-item .idx { color: #6A6A6A; font-size: 11px; width: 14px; flex: none; }
+.media-item .info { min-width: 0; }
+.media-item .info .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media-item .info .s { color: var(--text2); font-size: 11px; margin-top: 3px; }
+.media-item.active .info .t { color: var(--accent); }
+.right-foot { padding: 10px 12px; color: var(--text2); font-size: 11px; }
+
+.controlbar {
+  height: 52px; flex: none; background: var(--control); border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 12px; padding: 0 14px;
+}
+.ctrl-btns { display: flex; align-items: center; gap: 10px; }
+.cbtn {
+  width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  border-radius: 4px; cursor: pointer; color: #D0D0D0;
+  font-family: inherit; padding: 0; background: transparent; border: 1px solid transparent;
+}
+.cbtn:hover { background: #333; border-color: var(--border); color: #fff; }
+.cbtn svg { width: 15px; height: 15px; fill: currentColor; }
+.time { font-variant-numeric: tabular-nums; color: var(--text2); font-size: 12px; white-space: nowrap; }
+.seek { flex: 1; display: flex; align-items: center; }
+input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; background: #444; border-radius: 2px; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); margin-top: -4px; }
+.seek input { width: 100%; }
+.ctrl-right { display: flex; align-items: center; gap: 12px; color: var(--text2); font-size: 12px; }
+.chip {
+  font-family: inherit; font-size: 12px; color: var(--text2);
+  background: #222; border: 1px solid var(--border); border-radius: 4px;
+  padding: 4px 8px; cursor: pointer;
+}
+.chip:hover { background: #303030; color: #fff; border-color: var(--accent); }
+.chip.accent { color: var(--accent); border-color: rgba(255,107,53,.45); }
+.chip.accent:hover { background: rgba(255,107,53,.14); color: #fff; }
+.volume { width: 72px; }
+
+.statusbar {
+  height: 26px; flex: none; background: #161616; border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 24px; padding: 0 14px;
+  color: var(--text2); font-size: 11px;
+}
+
+/* Fullscreen */
+.app-window.scene-fullscreen .titlebar,
+.app-window.scene-fullscreen .menubar,
+.app-window.scene-fullscreen .toolbar,
+.app-window.scene-fullscreen .left-panel,
+.app-window.scene-fullscreen .right-panel,
+.app-window.scene-fullscreen .statusbar { display: none; }
+.app-window.scene-fullscreen .controlbar {
+  position: absolute; bottom: 18px; left: 18px; right: 18px; z-index: 20;
+  background: rgba(15,15,15,.78); border: 1px solid #3A3A3A; border-radius: 8px;
+}
+@media (max-width: 900px) {
+  .left-panel { width: 160px; }
+  .right-panel { width: 190px; }
+  .app-window { height: 620px; }
+}
+</style>
+</head>
+<body>
+
+<div class="demo-bar">
+  <span class="label">UI 原型演示 · 点击切换场景</span>
+  <button class="scene-btn" data-scene="download">首次下载</button>
+  <button class="scene-btn" data-scene="welcome">欢迎页</button>
+  <button class="scene-btn" data-scene="browse">浏览共享</button>
+  <button class="scene-btn" data-scene="playing">播放中</button>
+  <button class="scene-btn" data-scene="fullscreen">全屏</button>
+  <span class="hint">设计稿，非程序 · 双击中间区域也可进入全屏</span>
+</div>
+
+<div class="app-window scene-welcome" id="app">
+
+  <div class="titlebar">
+    <div class="brand">
+      <svg class="flame" viewBox="0 0 24 24"><path fill="#FF6B35" d="M12 2c1 4-3 5-3 9 0 2 1 3 2 4-3-1-5-4-5-7 0-1 .3-2 1-3C5 7 4 9 4 12a8 8 0 0 0 16 0c0-4-3-7-5-9 .3 3-1 4-2 5 1-3 0-5-1-6z"/></svg>
+      <b>FlyFire 飞火 DLAN 播放器</b>
+      <span class="ctx" id="titleCtx">· 欢迎使用</span>
+    </div>
+    <div class="win-btns"><span>—</span><span>□</span><span>×</span></div>
+  </div>
+
+  <div class="menubar">
+    <span>文件</span><span>播放</span><span>视图</span><span>设备</span><span>字幕</span><span>工具</span><span>帮助</span>
+  </div>
+
+  <div class="toolbar">
+    <button class="tool primary">打开本地文件</button>
+    <div class="sep"></div>
+    <button class="tool">刷新设备</button>
+    <button class="tool">投屏</button>
+    <button class="tool">AI 字幕</button>
+    <button class="tool">队列</button>
+    <button class="tool">设置</button>
+  </div>
+
+  <div class="main-area">
+    <aside class="left-panel">
+      <div class="panel-head">局域网设备</div>
+      <div class="device" data-device="客厅电视" data-count="6">
+        <div class="row"><span class="dot on"></span><span class="name">客厅电视</span></div>
+        <div class="sub">6 项共享 · 192.168.1.20</div>
+      </div>
+      <div class="device" data-device="NAS" data-count="24">
+        <div class="row"><span class="dot on"></span><span class="name">NAS</span></div>
+        <div class="sub">24 项共享 · 192.168.1.50</div>
+      </div>
+      <div class="device offline">
+        <div class="row"><span class="dot off"></span><span class="name">卧室盒子</span></div>
+        <div class="sub">离线</div>
+      </div>
+      <div class="panel-foot">＋ 刷新设备</div>
+    </aside>
+
+    <div class="center-area" id="centerArea">
+
+      <div class="scene-layer layer-welcome">
+        <svg class="logo" viewBox="0 0 24 24"><path fill="#FF6B35" d="M12 2c1 4-3 5-3 9 0 2 1 3 2 4-3-1-5-4-5-7 0-1 .3-2 1-3C5 7 4 9 4 12a8 8 0 0 0 16 0c0-4-3-7-5-9 .3 3-1 4-2 5 1-3 0-5-1-6z"/></svg>
+        <h1>欢迎使用飞火DLAN播放器</h1>
+        <p>发现局域网共享，点开即播</p>
+        <div class="ver">FlyFire DLAN Player · 版本 0.0.0</div>
+      </div>
+
+      <div class="scene-layer layer-browse">
+        <div class="browse-head">
+          <span id="browseTitle">客厅电视 / 共享</span>
+          <span class="tools"><span>分类 ▾</span><span>搜索</span><span>列表 ▾</span></span>
+        </div>
+        <div class="grid" id="grid"></div>
+      </div>
+
+      <div class="scene-layer layer-playing">
+        <div class="dbl-tip">双击画面进入全屏 · 再双击或 Esc 还原</div>
+        <div class="film">
+          <div class="playring"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></div>
+          <div class="now">正在播放</div>
+          <div class="fname" id="playingName">电影A.mp4</div>
+          <div class="fmeta" id="playingMeta">客厅电视 / 共享 · 1080P · H.264</div>
+        </div>
+      </div>
+
+      <div class="scene-layer layer-download">
+        <div class="box">
+          <h2>正在准备播放组件</h2>
+          <div class="desc">首次使用需下载播放组件（libVLC 运行时，内含 FFmpeg 解码），用于播放本地与网络媒体。下载完成后自动进入主界面。</div>
+          <div class="dl-row">
+            <div class="lbl"><span>libVLC 运行时</span><span id="dlText">38 MB / 96 MB</span></div>
+            <div class="bar"><i id="dlBar" style="width:40%"></i></div>
+          </div>
+          <div class="note">下载中请保持联网 · 失败可重试 · 完成后自动校验完整性</div>
+        </div>
+      </div>
+
+    </div>
+
+    <aside class="right-panel">
+      <div class="panel-head" id="rightTitle">客厅电视 / 共享</div>
+      <div id="mediaList"></div>
+      <div class="right-foot">共 6 项 · 单击即播</div>
+    </aside>
+  </div>
+
+  <div class="controlbar">
+    <div class="ctrl-btns">
+      <button class="cbtn" title="上一个"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM19 5l-11 7 11 7z"/></svg></button>
+      <button class="cbtn" id="playBtn" title="播放/暂停"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></button>
+      <button class="cbtn" title="停止"><svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg></button>
+      <button class="cbtn" title="下一个"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM5 5l11 7-11 7z"/></svg></button>
+    </div>
+    <div class="time" id="curTime">00:00</div>
+    <div class="seek"><input type="range" id="seek" min="0" max="1470" value="38"></div>
+    <div class="time" id="totTime">24:30</div>
+    <div class="ctrl-right">
+      <span>音量</span><input class="volume" type="range" min="0" max="100" value="70">
+      <button class="chip">倍速</button>
+      <button class="chip accent">AI字幕</button>
+      <button class="chip">投屏</button>
+      <button class="chip">队列</button>
+      <button class="chip accent" onclick="setScene('fullscreen')">全屏</button>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span id="statusSrc">来源：客厅电视 / 共享</span>
+    <span>解码：硬件</span>
+    <span>AI字幕：就绪</span>
+    <span>播放内核：libVLC 运行时</span>
+  </div>
+
+</div>
+
+<script>
+const app = document.getElementById('app');
+const medias = [
+  { name: '电影A.mp4', meta: '1080P · H.264', cover: '封面 A', cls: 'c1' },
+  { name: '电影B.mkv', meta: '4K · HEVC', cover: '封面 B', cls: 'c2' },
+  { name: '剧集01.mp4', meta: '720P · H.264', cover: '封面 01', cls: 'c3' },
+  { name: '音乐会.flac', meta: 'AAC · 48kHz', cover: '封面 M', cls: 'c4' },
+  { name: '纪录片.ts', meta: '1080P · MPEG-2', cover: '封面 D', cls: 'c5' },
+  { name: '合集.mkv', meta: '1080P · AV1', cover: '封面 C', cls: 'c6' },
+];
+const state = { scene: 'welcome', playing: false, time: 38, total: 1470, device: '客厅电视' };
+
+function buildGrid() {
+  document.getElementById('grid').innerHTML = medias.map((m, i) =>
+    `<div class="card" onclick="play(${i})"><div class="cover ${m.cls}">${m.cover}</div><div class="meta"><div class="t">${m.name}</div><div class="s">${m.meta}</div></div></div>`
+  ).join('');
+}
+function buildList() {
+  document.getElementById('mediaList').innerHTML = medias.map((m, i) =>
+    `<div class="media-item" data-i="${i}" onclick="play(${i})"><span class="idx">${i+1}</span><div class="info"><div class="t">${m.name}</div><div class="s">${m.meta}</div></div></div>`
+  ).join('');
+}
+function fmt(s) { const m = Math.floor(s/60), ss = s%60; return String(m).padStart(2,'0')+':'+String(ss).padStart(2,'0'); }
+function updateProgress() {
+  document.getElementById('seek').value = state.time;
+  document.getElementById('curTime').textContent = fmt(state.time);
+}
+function updatePlayBtn() {
+  document.getElementById('playBtn').innerHTML = state.playing
+    ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>';
+}
+function setScene(s) {
+  state.scene = s;
+  app.className = 'app-window scene-' + s;
+  document.querySelectorAll('.scene-btn').forEach(b => b.classList.toggle('active', b.dataset.scene === s));
+  if (s === 'fullscreen' || s === 'playing') state.playing = true;
+  const ctx = s === 'welcome' ? '· 欢迎使用'
+    : s === 'download' ? '· 首次使用'
+    : s === 'fullscreen' ? '· 全屏播放'
+    : '· ' + state.device + ' / 共享';
+  document.getElementById('titleCtx').textContent = ctx;
+  updatePlayBtn();
+}
+function play(i) {
+  const m = medias[i];
+  state.device = state.device || '客厅电视';
+  document.getElementById('playingName').textContent = m.name;
+  document.getElementById('playingMeta').textContent = state.device + ' / 共享 · ' + m.meta;
+  document.getElementById('statusSrc').textContent = '来源：' + state.device + ' / 共享';
+  document.querySelectorAll('.media-item').forEach(el => el.classList.toggle('active', +el.dataset.i === i));
+  state.time = 0; state.playing = true;
+  setScene('playing');
+}
+document.querySelectorAll('.scene-btn').forEach(b => b.onclick = () => setScene(b.dataset.scene));
+document.querySelectorAll('.device:not(.offline)').forEach(d => d.onclick = () => {
+  document.querySelectorAll('.device').forEach(x => x.classList.remove('active'));
+  d.classList.add('active');
+  state.device = d.dataset.device;
+  document.getElementById('rightTitle').textContent = state.device + ' / 共享';
+  document.getElementById('browseTitle').textContent = state.device + ' / 共享';
+  setScene('browse');
+});
+document.getElementById('playBtn').onclick = () => { state.playing = !state.playing; updatePlayBtn(); };
+document.getElementById('seek').oninput = e => { state.time = +e.target.value; updateProgress(); };
+document.getElementById('centerArea').ondblclick = () => {
+  if (state.scene === 'fullscreen') setScene('playing');
+  else if (state.scene === 'playing' || state.scene === 'browse') setScene('fullscreen');
+};
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.scene === 'fullscreen') setScene('playing'); });
+setInterval(() => {
+  if (state.playing && (state.scene === 'playing' || state.scene === 'fullscreen')) {
+    state.time = state.time >= state.total ? 0 : state.time + 1;
+    updateProgress();
+  }
+  if (state.scene === 'download') {
+    const bar = document.getElementById('dlBar');
+    let w = parseFloat(bar.style.width);
+    if (w < 96) {
+      w += 0.3;
+      bar.style.width = w + '%';
+      document.getElementById('dlText').textContent = Math.round(96*w/100) + ' MB / 96 MB';
+    }
+  }
+}, 1000);
+buildGrid(); buildList(); updateProgress(); updatePlayBtn(); setScene('welcome');
+</script>
+</body>
+</html>

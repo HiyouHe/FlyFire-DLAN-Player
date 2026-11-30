@@ -1,0 +1,396 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using FlyFire.DlanPlayer.Models;
+using FlyFire.DlanPlayer.Services;
+
+namespace FlyFire.DlanPlayer.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private readonly IDlanDiscoveryService discoveryService;
+    private readonly IShareBrowseService shareService;
+    private readonly ILibVlcRuntimeService runtimeService;
+    private readonly IPlaybackService playbackService;
+    private readonly IFileDialogService fileDialogService;
+    private readonly Stack<string> browseHistory = new();
+    private readonly Stack<string> browsePathHistory = new();
+
+    private AppScene previousScene = AppScene.Welcome;
+    private string currentObjectId = "0";
+    private string downloadSourceLabel = string.Empty;
+
+    public MainViewModel(
+        IDlanDiscoveryService discoveryService,
+        IShareBrowseService shareService,
+        ILibVlcRuntimeService runtimeService,
+        IPlaybackService playbackService,
+        IFileDialogService fileDialogService)
+    {
+        this.discoveryService = discoveryService;
+        this.shareService = shareService;
+        this.runtimeService = runtimeService;
+        this.playbackService = playbackService;
+        this.fileDialogService = fileDialogService;
+
+        playbackService.StateChanged += () => IsPlaying = playbackService.IsPlaying;
+        playbackService.TimeChanged += (time, length) =>
+        {
+            TimeSeconds = time;
+            LengthSeconds = length;
+        };
+
+        InitializeCommand = new AsyncRelayCommand(InitializeAsync);
+        RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync, () => !IsBusy);
+        SelectDeviceCommand = new AsyncRelayCommand<DlanDevice>(SelectDeviceAsync);
+        PlayMediaCommand = new AsyncRelayCommand<MediaItem>(PlayMediaAsync);
+        OpenLocalFileCommand = new AsyncRelayCommand(OpenLocalFileAsync);
+        GoBackCommand = new AsyncRelayCommand(GoBackAsync, () => browseHistory.Count > 0);
+        PlayPauseCommand = new RelayCommand(() => playbackService.PlayPause());
+        StopCommand = new RelayCommand(() => playbackService.Stop());
+        PreviousCommand = new RelayCommand(Previous);
+        NextCommand = new RelayCommand(Next);
+        SeekCommand = new RelayCommand<double>(value => playbackService.Time = (long)value);
+        VolumeCommand = new RelayCommand<double>(value => playbackService.Volume = (int)value);
+        ToggleFullscreenCommand = new RelayCommand(ToggleFullscreen);
+        RetryDownloadCommand = new AsyncRelayCommand(InitializeAsync);
+        OpenSettingsCommand = new RelayCommand(OpenSettings);
+
+        SetScene(AppScene.Download);
+    }
+
+    public ObservableCollection<DlanDevice> Devices { get; } = [];
+    public ObservableCollection<MediaItem> MediaItems { get; } = [];
+
+    [ObservableProperty] private DlanDevice? selectedDevice;
+    [ObservableProperty] private MediaItem? selectedMedia;
+    [ObservableProperty] private AppScene scene;
+    [ObservableProperty] private bool isDownloadScene;
+    [ObservableProperty] private bool isWelcomeScene;
+    [ObservableProperty] private bool isBrowseScene;
+    [ObservableProperty] private bool isPlayingScene;
+    [ObservableProperty] private bool isFullscreenScene;
+    [ObservableProperty] private bool isFullscreen;
+    [ObservableProperty] private bool isRuntimeReady;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RefreshDevicesCommand))]
+    private bool isBusy;
+    [ObservableProperty] private int downloadProgress;
+    [ObservableProperty] private string downloadText = "等待下载";
+    [ObservableProperty] private string errorText = string.Empty;
+    [ObservableProperty] private string titleContext = "· 首次使用";
+    [ObservableProperty] private string statusText = "正在准备播放组件";
+    [ObservableProperty] private string deviceStatusText = "尚未发现共享设备";
+    [ObservableProperty] private string sharePathText = string.Empty;
+    [ObservableProperty] private string emptyHintText = "选择左侧设备后显示共享内容";
+    [ObservableProperty] private bool isShareEmpty = true;
+    [ObservableProperty] private string playingName = string.Empty;
+    [ObservableProperty] private string playingMeta = string.Empty;
+    [ObservableProperty] private string runtimePath = string.Empty;
+    [ObservableProperty] private bool isPlaying;
+    [ObservableProperty] private bool isPlaybackUnavailable;
+    [ObservableProperty] private long timeSeconds;
+    [ObservableProperty] private long lengthSeconds;
+    [ObservableProperty] private int volume = 70;
+
+    public string VersionText => AppVersion.Display;
+    public IPlaybackService PlaybackService => playbackService;
+
+    // 时间绑定为字符串：long 秒数无法直接用 StringFormat=mm\:ss（对数字无效，会输出字面文字）
+    public string TimeText => FormatTime(TimeSeconds);
+    public string LengthText => FormatTime(LengthSeconds);
+
+    private static string FormatTime(long seconds)
+    {
+        if (seconds < 0)
+            seconds = 0;
+        return $"{seconds / 60:00}:{seconds % 60:00}";
+    }
+
+    partial void OnTimeSecondsChanged(long value) => OnPropertyChanged(nameof(TimeText));
+    partial void OnLengthSecondsChanged(long value) => OnPropertyChanged(nameof(LengthText));
+
+    public IAsyncRelayCommand InitializeCommand { get; }
+    public IAsyncRelayCommand RefreshDevicesCommand { get; }
+    public IAsyncRelayCommand<DlanDevice> SelectDeviceCommand { get; }
+    public IAsyncRelayCommand<MediaItem> PlayMediaCommand { get; }
+    public IAsyncRelayCommand OpenLocalFileCommand { get; }
+    public IAsyncRelayCommand GoBackCommand { get; }
+    public IRelayCommand PlayPauseCommand { get; }
+    public IRelayCommand StopCommand { get; }
+    public IRelayCommand PreviousCommand { get; }
+    public IRelayCommand NextCommand { get; }
+    public IRelayCommand<double> SeekCommand { get; }
+    public IRelayCommand<double> VolumeCommand { get; }
+    public IRelayCommand ToggleFullscreenCommand { get; }
+    public IAsyncRelayCommand RetryDownloadCommand { get; }
+    public IRelayCommand OpenSettingsCommand { get; }
+
+    public event Action? SettingsRequested;
+    public event Action? PlaybackReady;
+
+    private async Task InitializeAsync()
+    {
+        if (IsBusy)
+            return;
+
+        IsBusy = true;
+        ErrorText = string.Empty;
+        SetScene(AppScene.Download);
+        StatusText = "正在准备播放组件";
+        DownloadText = "正在检查 libVLC 运行时…";
+
+        var statusProgress = new Progress<string>(message =>
+        {
+            DownloadText = message;
+            if (message.StartsWith("正在从 ", StringComparison.Ordinal))
+            {
+                var label = message["正在从 ".Length..]
+                    .Replace(" 下载 libVLC 运行时…", string.Empty, StringComparison.Ordinal);
+                downloadSourceLabel = $" · {label}";
+            }
+        });
+
+        var progress = new Progress<int>(value =>
+        {
+            DownloadProgress = value;
+            DownloadText = value >= 100 ? "校验并解压中…" : $"已下载 {value}%{downloadSourceLabel}";
+        });
+
+        var status = await runtimeService.EnsureRuntimeAsync(progress, statusProgress);
+        if (!status.IsReady)
+        {
+            ErrorText = string.IsNullOrWhiteSpace(status.Error)
+                ? "播放组件未就绪，请检查网络后重试。"
+                : status.Error;
+            DownloadText = "下载失败";
+            StatusText = "播放组件未就绪";
+            IsBusy = false;
+            return;
+        }
+
+        RuntimePath = status.LibraryPath;
+        IsRuntimeReady = true;
+        var libraryDirectory = Path.GetDirectoryName(status.LibraryPath);
+        playbackService.Initialize(
+            string.IsNullOrWhiteSpace(libraryDirectory) ? status.Directory : libraryDirectory);
+        PlaybackReady?.Invoke();
+        Volume = playbackService.Volume;
+
+        SetScene(AppScene.Welcome);
+        await DiscoverInternalAsync();
+        IsBusy = false;
+    }
+
+    private async Task RefreshDevicesAsync()
+    {
+        if (IsBusy)
+            return;
+
+        await DiscoverInternalAsync();
+    }
+
+    private async Task DiscoverInternalAsync()
+    {
+        IsBusy = true;
+        DeviceStatusText = "正在发现局域网共享设备…";
+        StatusText = "正在发现局域网共享设备";
+
+        try
+        {
+            var devices = await discoveryService.DiscoverAsync();
+            Devices.Clear();
+            foreach (var device in devices)
+                Devices.Add(device);
+
+            DeviceStatusText = Devices.Count == 0
+                ? "未发现共享设备，请检查网络或设备共享服务"
+                : $"发现 {Devices.Count} 台共享设备";
+            StatusText = DeviceStatusText;
+
+            if (SelectedDevice is not null)
+            {
+                var refreshed = Devices.FirstOrDefault(d =>
+                    string.Equals(d.Usn, SelectedDevice.Usn, StringComparison.OrdinalIgnoreCase));
+                if (refreshed is null)
+                {
+                    SelectedDevice = null;
+                    MediaItems.Clear();
+                    SetScene(AppScene.Welcome);
+                }
+                else
+                {
+                    SelectedDevice = refreshed;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            DeviceStatusText = $"设备发现失败：{ex.Message}";
+            StatusText = DeviceStatusText;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task SelectDeviceAsync(DlanDevice? device)
+    {
+        if (device is null || !device.IsOnline)
+            return;
+
+        foreach (var item in Devices)
+            item.IsSelected = item == device;
+
+        SelectedDevice = device;
+        currentObjectId = "0";
+        browseHistory.Clear();
+        browsePathHistory.Clear();
+        GoBackCommand.NotifyCanExecuteChanged();
+        await LoadSharesAsync(device, "0", device.Name);
+    }
+
+    private async Task LoadSharesAsync(DlanDevice device, string objectId, string pathText)
+    {
+        StatusText = "正在读取共享内容";
+        try
+        {
+            var shares = await shareService.GetSharesAsync(device, objectId);
+            MediaItems.Clear();
+            foreach (var item in shares)
+                MediaItems.Add(item);
+
+            currentObjectId = objectId;
+            SharePathText = pathText;
+            IsShareEmpty = MediaItems.Count == 0;
+            EmptyHintText = IsShareEmpty ? "该目录没有可浏览的共享内容" : string.Empty;
+            SetScene(AppScene.Browse);
+            StatusText = IsShareEmpty ? EmptyHintText : $"{pathText} · 共 {MediaItems.Count} 项";
+        }
+        catch (Exception ex)
+        {
+            MediaItems.Clear();
+            IsShareEmpty = true;
+            EmptyHintText = $"读取共享内容失败：{ex.Message}";
+            SharePathText = pathText;
+            SetScene(AppScene.Browse);
+            StatusText = EmptyHintText;
+        }
+    }
+
+    private async Task GoBackAsync()
+    {
+        if (SelectedDevice is null || browseHistory.Count == 0)
+            return;
+
+        var parentId = browseHistory.Pop();
+        var parentPath = browsePathHistory.Pop();
+        await LoadSharesAsync(SelectedDevice, parentId, parentPath);
+        GoBackCommand.NotifyCanExecuteChanged();
+    }
+
+    private async Task PlayMediaAsync(MediaItem? item)
+    {
+        if (item is null)
+            return;
+
+        if (item.IsContainer)
+        {
+            if (SelectedDevice is null)
+                return;
+            browseHistory.Push(currentObjectId);
+            browsePathHistory.Push(SharePathText);
+            await LoadSharesAsync(SelectedDevice, item.ObjectId, item.Name);
+            GoBackCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        if (!item.IsPlayable)
+        {
+            StatusText = "该媒体没有可直接播放的网络地址";
+            IsPlaybackUnavailable = true;
+            return;
+        }
+
+        foreach (var media in MediaItems)
+            media.IsPlaying = media == item;
+
+        SelectedMedia = item;
+        PlayingName = item.Name;
+        PlayingMeta = $"{item.Source} · {item.Meta}";
+        IsPlaybackUnavailable = false;
+        playbackService.Play(item);
+        SetScene(AppScene.Playing);
+        StatusText = $"正在播放：{item.Name}";
+    }
+
+    private async Task OpenLocalFileAsync()
+    {
+        var path = fileDialogService.OpenMediaFile();
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        await PlayMediaAsync(new MediaItem
+        {
+            Name = Path.GetFileName(path),
+            Meta = "本地文件",
+            Source = "本地",
+            Uri = path
+        });
+    }
+
+    private void Previous() => PlayAdjacent(-1);
+
+    private void Next() => PlayAdjacent(1);
+
+    private void PlayAdjacent(int direction)
+    {
+        var playable = MediaItems.Where(item => item.IsPlayable).ToList();
+        if (playable.Count == 0)
+            return;
+
+        var index = SelectedMedia is null ? 0 : playable.IndexOf(SelectedMedia);
+        if (index < 0)
+            index = 0;
+        PlayMediaCommand.Execute(playable[(index + direction + playable.Count) % playable.Count]);
+    }
+
+    private void ToggleFullscreen()
+    {
+        if (Scene == AppScene.Fullscreen)
+        {
+            SetScene(previousScene);
+            return;
+        }
+
+        if (Scene is AppScene.Browse or AppScene.Playing)
+        {
+            previousScene = Scene;
+            SetScene(AppScene.Fullscreen);
+        }
+    }
+
+    private void OpenSettings() => SettingsRequested?.Invoke();
+
+    private void SetScene(AppScene value)
+    {
+        Scene = value;
+        IsDownloadScene = value == AppScene.Download;
+        IsWelcomeScene = value == AppScene.Welcome;
+        IsBrowseScene = value == AppScene.Browse;
+        IsPlayingScene = value == AppScene.Playing;
+        IsFullscreenScene = value == AppScene.Fullscreen;
+        IsFullscreen = value == AppScene.Fullscreen;
+
+        TitleContext = value switch
+        {
+            AppScene.Download => "· 首次使用",
+            AppScene.Welcome => "· 欢迎使用",
+            AppScene.Fullscreen => string.IsNullOrWhiteSpace(PlayingName) ? "· 全屏" : $"· {PlayingName}",
+            AppScene.Browse => string.IsNullOrWhiteSpace(SharePathText) ? "· 共享" : $"· {SharePathText}",
+            _ => string.IsNullOrWhiteSpace(PlayingName) ? "· 播放中" : $"· {PlayingName}"
+        };
+    }
+}

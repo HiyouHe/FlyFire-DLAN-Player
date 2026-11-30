@@ -1,0 +1,122 @@
+using FlyFire.DlanPlayer.Models;
+using LibVLCSharp.Shared;
+
+namespace FlyFire.DlanPlayer.Services;
+
+/// <summary>
+/// 基于 libVLC 的真实播放服务。本地文件与 DLNA 网络地址均由 libVLC 解码播放。
+/// </summary>
+public sealed class PlaybackService : IPlaybackService, IDisposable
+{
+    private static readonly object CoreLock = new();
+    private static bool coreInitialized;
+
+    private LibVLC? libVlc;
+    private MediaPlayer? mediaPlayer;
+    private int volume = 70;
+
+    public bool IsInitialized => mediaPlayer is not null;
+    public MediaPlayer? MediaPlayer => mediaPlayer;
+
+    public event Action? StateChanged;
+    public event Action<long, long>? TimeChanged;
+
+    public void Initialize(string libraryPath)
+    {
+        if (mediaPlayer is not null || string.IsNullOrWhiteSpace(libraryPath))
+            return;
+
+        lock (CoreLock)
+        {
+            if (!coreInitialized)
+            {
+                Core.Initialize(libraryPath);
+                coreInitialized = true;
+            }
+        }
+
+        libVlc = new LibVLC("--no-video-title-show", "--no-qt-privacy-ask");
+        mediaPlayer = new MediaPlayer(libVlc)
+        {
+            Volume = volume
+        };
+
+        mediaPlayer.TimeChanged += (_, e) => TimeChanged?.Invoke(e.Time, mediaPlayer.Length);
+        mediaPlayer.LengthChanged += (_, e) => TimeChanged?.Invoke(mediaPlayer.Time, e.Length);
+        mediaPlayer.Playing += (_, _) => StateChanged?.Invoke();
+        mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
+        mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
+        mediaPlayer.EndReached += (_, _) => StateChanged?.Invoke();
+    }
+
+    public void Play(MediaItem item)
+    {
+        if (item is null || string.IsNullOrWhiteSpace(item.Uri))
+        {
+            Stop();
+            return;
+        }
+
+        PlayFile(item.Uri);
+    }
+
+    public void PlayFile(string path)
+    {
+        if (!IsInitialized || libVlc is null || mediaPlayer is null ||
+            string.IsNullOrWhiteSpace(path))
+            return;
+
+        mediaPlayer.Play(new Media(libVlc, new Uri(path)));
+        StateChanged?.Invoke();
+    }
+
+    public void PlayPause()
+    {
+        if (mediaPlayer is null)
+            return;
+
+        if (mediaPlayer.IsPlaying)
+            mediaPlayer.Pause();
+        else if (mediaPlayer.Media is not null)
+            mediaPlayer.Play();
+
+        StateChanged?.Invoke();
+    }
+
+    public void Stop()
+    {
+        mediaPlayer?.Stop();
+        StateChanged?.Invoke();
+    }
+
+    public long Time
+    {
+        get => mediaPlayer?.Time ?? 0;
+        set
+        {
+            if (mediaPlayer is not null)
+                mediaPlayer.Time = value;
+        }
+    }
+
+    public long Length => mediaPlayer?.Length ?? 0;
+
+    public int Volume
+    {
+        get => mediaPlayer?.Volume ?? volume;
+        set
+        {
+            volume = value;
+            if (mediaPlayer is not null)
+                mediaPlayer.Volume = value;
+        }
+    }
+
+    public bool IsPlaying => mediaPlayer?.IsPlaying ?? false;
+
+    public void Dispose()
+    {
+        mediaPlayer?.Dispose();
+        libVlc?.Dispose();
+    }
+}

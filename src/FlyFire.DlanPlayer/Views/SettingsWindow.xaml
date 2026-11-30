@@ -1,0 +1,65 @@
+<Window x:Class="FlyFire.DlanPlayer.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="设置" Width="560" Height="440"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource BgBrush}"
+        TextElement.Foreground="{StaticResource TextBrush}"
+        FontFamily="Microsoft YaHei, Segoe UI"
+        FontSize="13">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TabControl Grid.Row="0" Background="Transparent" BorderBrush="{StaticResource BorderBrushKey}">
+            <TabItem Header="播放">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <CheckBox Content="默认全屏播放（保留入口）" Margin="0,0,0,10"/>
+                    <CheckBox Content="记住播放进度（保留入口）" Margin="0,0,0,10"/>
+                    <CheckBox Content="硬件解码（保留入口）" IsChecked="True"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="网络">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <TextBlock Text="设备发现间隔（保留入口）" Margin="0,0,0,6"/>
+                    <TextBlock Text="设备超时（保留入口）" Margin="0,0,0,6"/>
+                    <TextBlock Text="端口与手动连接（保留入口）"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="AI 字幕">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <TextBlock Text="本地 AI 字幕模型：随软件安装，形态待定" Margin="0,0,0,8"/>
+                    <TextBlock Text="模型路径 / 开关 / 样式（保留入口）"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="缓存">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <TextBlock Text="离线缓存目录与上限（保留入口）"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="组件">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <TextBlock Text="播放内核：libVLC 运行时（内含 FFmpeg 解码）" Margin="0,0,0,8"/>
+                    <TextBlock Text="{Binding RuntimePath}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <Button Style="{StaticResource PrimaryToolButton}" Content="重新下载组件"
+                            Command="{Binding RetryDownloadCommand}" HorizontalAlignment="Left" IsEnabled="False"/>
+                </StackPanel>
+            </TabItem>
+            <TabItem Header="关于">
+                <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                    <TextBlock Text="FlyFire 飞火 DLAN 播放器" FontSize="16"
+                               Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+                    <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="0,0,0,8"/>
+                    <TextBlock Text="许可证：GPLv3" Margin="0,0,0,8"/>
+                    <TextBlock Text="第三方组件：libVLC 运行时（内含 FFmpeg 解码）" TextWrapping="Wrap"/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Style="{StaticResource ToolButton}" Content="关闭" Click="Close_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,75 @@
+# FlyFire DLAN Player
+
+Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
+
+- 版本：**0.0.4**（未经许可不得升级到 1.0.0）
+- 许可证：**GPLv3**（见 `LICENSE`）
+- 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
+
+## 已实现（首个可编译版本）
+
+- 三栏主窗口：左侧设备列表、中间查看区/播放区、右侧共享内容列表
+- 暗色主题与火焰橙 `#FF6B35` 按钮规范
+- 标题栏右上角（最小化按钮前）显示当前版本号，设置页与欢迎页同步；版本号统一取自程序集
+- 欢迎页 `Welcome.htm`（文案「欢迎使用飞火DLAN播放器」，无入口按钮）
+- 首次运行自动下载 **libVLC 运行时**：并发探测华为云/阿里云/VideoLAN 官方 CDN/官方源，自动选最快线路，失败切换下一源，统一 SHA256 校验；安装包不含播放内核
+- 基于 SSDP 的真实 DLAN（DLNA）设备发现，只收录提供 ContentDirectory 服务的共享设备，无演示数据
+- 通过 ContentDirectory SOAP 浏览真实共享内容，支持文件夹逐级进入与返回上级
+- 选中设备 → 共享内容列表 → 点击播放的主流程
+- 本地文件打开与播放、播放/暂停/停止/上一个/下一个、进度与音量
+- 双击中间区域进入全屏，再双击或 Esc 还原
+- 设置窗口占位（保留 X01–X08 扩展入口）
+
+## 待接入（明确的占位）
+
+- X01 投屏、X02 AI 字幕、X03 队列、X04 媒体库、X05 离线缓存等扩展功能入口已保留，功能待实现
+- 编码前技术细节见 `docs/需求文档.md` 第 9 节（DLAN 协议确认、最低系统版本、4K/HDR、AI 模型许可证、下载策略）
+
+## 构建与运行
+
+需要 .NET 10 SDK（本机已安装用户级 SDK：`%USERPROFILE%\.dotnet`）。
+
+```bash
+export PATH="$USERPROFILE/.dotnet:$PATH"
+dotnet build FlyFire.DlanPlayer.slnx
+dotnet run --project src/FlyFire.DlanPlayer/FlyFire.DlanPlayer.csproj
+```
+
+首次运行会下载 libVLC 运行时（约 77 MB）到：
+
+```
+%LOCALAPPDATA%\FlyFire DLAN Player\runtime\libvlc\3.0.21
+```
+
+## 局域网发现与防火墙
+
+DLNA 设备发现依赖 UDP 1900（SSDP）与到设备的 HTTP/SOAP 连接。程序内部已对局域网请求**禁用系统代理**（避免 `HTTP_PROXY` 把 192.168 网段请求发到代理导致 403）。如果系统防火墙阻止了发现，可用管理员 PowerShell 放行局域网网段（不绑定 exe 路径，升级版本后仍有效）：
+
+```powershell
+New-NetFirewallRule -DisplayName "FlyFire - 允许局域网设备响应 (192.168/16)" `
+  -Direction Inbound -Action Allow -Protocol UDP -RemoteAddress 192.168.0.0/16 -Profile Any
+New-NetFirewallRule -DisplayName "FlyFire - 允许访问局域网设备 (192.168/16)" `
+  -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress 192.168.0.0/16 -Profile Any
+```
+
+## 发布
+
+按版本号发布运行包，不交付单一 exe。每个版本发布到独立目录 `publish/<版本号>/`，历史版本不会被覆盖：
+
+```bash
+# 不带参数：读取 csproj 中的 <Version>（当前 0.0.4）
+bash build/publish.sh
+
+# 指定版本号发布
+bash build/publish.sh 0.0.2
+
+# 覆盖已存在的版本目录（需显式确认）
+bash build/publish.sh 0.0.1 --force
+```
+
+产物包含应用运行文件、`Welcome.htm`、Logo 资源与 GPLv3 许可证声明；欢迎页版本号会同步为本次发布版本。
+
+## 第三方组件
+
+- libVLC 运行时（内含 FFmpeg 解码）：LGPL/GPL 插件按 GPLv3 整体履行义务
+- LibVLCSharp / CommunityToolkit.Mvvm / Microsoft.Extensions.DependencyInjection
