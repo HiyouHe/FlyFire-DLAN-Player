@@ -137,6 +137,9 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Button Style="{StaticResource MediaCardButton}" Padding="0"
+                                        IsEnabled="{Binding CanBrowseShares}"
+                                        ToolTip="{Binding ServiceHint}"
+                                        ToolTipService.ShowOnDisabled="True"
                                         Command="{Binding DataContext.SelectDeviceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                         CommandParameter="{Binding}">
                                     <Border BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,0,1"
@@ -144,6 +147,9 @@
                                         <Border.Style>
                                             <Style TargetType="Border">
                                                 <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding CanBrowseShares}" Value="False">
+                                                        <Setter Property="Background" Value="#151515"/>
+                                                    </DataTrigger>
                                                     <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                         <Setter Property="Background" Value="#333333"/>
                                                         <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
@@ -161,14 +167,30 @@
                                                                 <DataTrigger Binding="{Binding IsOnline}" Value="True">
                                                                     <Setter Property="Fill" Value="{StaticResource SuccessBrush}"/>
                                                                 </DataTrigger>
+                                                                <DataTrigger Binding="{Binding CanBrowseShares}" Value="False">
+                                                                    <Setter Property="Fill" Value="#666666"/>
+                                                                </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </Ellipse.Style>
                                                 </Ellipse>
-                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"/>
+                                                <TextBlock Text="{Binding Name}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding CanBrowseShares}" Value="False">
+                                                                    <Setter Property="Foreground" Value="#6A6A6A"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
                                             <TextBlock Text="{Binding IpAddress}" Margin="16,5,0,0"
                                                        Foreground="{StaticResource Text2Brush}" FontSize="11"/>
+                                            <TextBlock Text="{Binding ServiceHint}" Margin="16,3,0,0"
+                                                       Foreground="#666666" FontSize="10"/>
                                         </StackPanel>
                                     </Border>
                                 </Button>

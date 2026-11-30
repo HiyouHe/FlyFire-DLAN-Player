@@ -11,7 +11,8 @@ namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
 /// 基于 SSDP 的真实 DLNA 设备发现。
-/// 收录提供 ContentDirectory 的 MediaServer（可浏览共享）或 AVTransport 的 MediaRenderer（可投屏），
+/// 保留所有响应的设备（含没有可用服务的设备，用于"仅知道设备存在"），
+/// 并标注是否提供 ContentDirectory（可浏览共享）/ AVTransport（可投屏）。
 /// 不返回任何示例设备。
 /// </summary>
 public sealed class DlanDiscoveryService : IDlanDiscoveryService
@@ -129,13 +130,17 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
             }
 
             var message = Encoding.UTF8.GetString(result.Buffer);
-            var location = GetHeader(message, "LOCATION");
-            if (string.IsNullOrWhiteSpace(location) || found.ContainsKey(location))
+            var location = GetHeader(message, "LOCATION") ?? string.Empty;
+            var usn = GetHeader(message, "USN") ?? string.Empty;
+            // 没有 LOCATION 的响应也代表网络上存在设备，用 USN 去重后保留
+            var key = string.IsNullOrWhiteSpace(location) ? usn : location;
+            if (string.IsNullOrWhiteSpace(key) || found.ContainsKey(key))
                 continue;
 
-            var device = await TryCreateDeviceAsync(http, location, result.RemoteEndPoint.Address.ToString(), cancellationToken);
+            var device = await TryCreateDeviceAsync(
+                http, location, usn, result.RemoteEndPoint.Address.ToString(), cancellationToken);
             if (device is not null)
-                found[location] = device;
+                found[key] = device;
         }
 
         return found.Values
@@ -171,67 +176,75 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
     }
 
     private static async Task<DlanDevice?> TryCreateDeviceAsync(
-        HttpClient http, string location, string host, CancellationToken cancellationToken)
+        HttpClient http, string location, string usnHeader, string host, CancellationToken cancellationToken)
     {
-        try
+        XDocument? doc = null;
+        if (!string.IsNullOrWhiteSpace(location))
         {
-            var xml = await http.GetStringAsync(location, cancellationToken);
-            var doc = XDocument.Parse(xml);
-
-            // 放宽匹配：部分厂商的 serviceType 写法不完全一致，只要包含 ContentDirectory 即可
-            var service = doc.Descendants()
-                .FirstOrDefault(e => e.Name.LocalName == "service" &&
-                    (FindValue(e, "serviceType") ?? string.Empty)
-                        .Contains("ContentDirectory", StringComparison.OrdinalIgnoreCase));
-
-            // 投屏渲染器可能只有 AVTransport 而没有 ContentDirectory
-            var avService = doc.Descendants()
-                .FirstOrDefault(e => e.Name.LocalName == "service" &&
-                    (FindValue(e, "serviceType") ?? string.Empty)
-                        .Contains("AVTransport", StringComparison.OrdinalIgnoreCase));
-
-            if (service is null && avService is null)
-                return null;
-
-            var serviceType = service is null ? string.Empty : FindValue(service, "serviceType") ?? string.Empty;
-            var controlUrl = service is null ? string.Empty : FindValue(service, "controlURL") ?? string.Empty;
-
-            var baseUrl = FindValue(doc, "URLBase");
-            var baseUri = Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBase)
-                ? parsedBase
-                : new Uri(location);
-
-            var avType = avService is null ? string.Empty : FindValue(avService, "serviceType") ?? string.Empty;
-            var avControl = avService is null ? string.Empty : FindValue(avService, "controlURL") ?? string.Empty;
-
-            return new DlanDevice
+            try
             {
-                Name = FindValue(doc, "friendlyName") ?? host,
-                IpAddress = host,
-                Location = location,
-                Usn = FindValue(doc, "UDN") ?? location,
-                ModelName = FindValue(doc, "modelName") ?? string.Empty,
-                ContentDirectoryServiceType = serviceType,
-                ContentDirectoryControlUrl = string.IsNullOrWhiteSpace(controlUrl)
-                    ? string.Empty
-                    : ResolveUrl(baseUri, controlUrl),
-                AvTransportServiceType = avType,
-                AvTransportControlUrl = string.IsNullOrWhiteSpace(avControl)
-                    ? string.Empty
-                    : ResolveUrl(baseUri, avControl),
-                IsOnline = true,
-                ShareCount = 0
-            };
+                doc = XDocument.Parse(await http.GetStringAsync(location, cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                // 描述文件不可达或格式不合法：仍保留设备（仅知道它存在），但没有可用服务。
+            }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+
+        var elements = doc?.Descendants() ?? Enumerable.Empty<XElement>();
+
+        // 放宽匹配：部分厂商的 serviceType 写法不完全一致，只要包含 ContentDirectory 即可
+        var service = elements
+            .FirstOrDefault(e => e.Name.LocalName == "service" &&
+                (FindValue(e, "serviceType") ?? string.Empty)
+                    .Contains("ContentDirectory", StringComparison.OrdinalIgnoreCase));
+
+        // 投屏渲染器可能只有 AVTransport 而没有 ContentDirectory
+        var avService = elements
+            .FirstOrDefault(e => e.Name.LocalName == "service" &&
+                (FindValue(e, "serviceType") ?? string.Empty)
+                    .Contains("AVTransport", StringComparison.OrdinalIgnoreCase));
+
+        var serviceType = service is null ? string.Empty : FindValue(service, "serviceType") ?? string.Empty;
+        var controlUrl = service is null ? string.Empty : FindValue(service, "controlURL") ?? string.Empty;
+
+        var baseUrl = doc is null ? null : FindValue(doc, "URLBase");
+        var baseUri = Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBase)
+            ? parsedBase
+            : Uri.TryCreate(location, UriKind.Absolute, out var parsedLocation)
+                ? parsedLocation
+                : new Uri($"http://{host}/");
+
+        var avType = avService is null ? string.Empty : FindValue(avService, "serviceType") ?? string.Empty;
+        var avControl = avService is null ? string.Empty : FindValue(avService, "controlURL") ?? string.Empty;
+
+        var friendlyName = doc is null ? null : FindValue(doc, "friendlyName");
+        var name = friendlyName
+            ?? (string.IsNullOrWhiteSpace(usnHeader) ? host : usnHeader.Split("::", 2)[0]);
+
+        return new DlanDevice
         {
-            throw;
-        }
-        catch
-        {
-            // 描述文件不可达或格式不合法：该设备不是可浏览的 DLNA 共享服务器，跳过。
-            return null;
-        }
+            Name = name,
+            IpAddress = host,
+            Location = location,
+            Usn = (doc is null ? null : FindValue(doc, "UDN"))
+                ?? (string.IsNullOrWhiteSpace(usnHeader) ? location : usnHeader),
+            ModelName = doc is null ? string.Empty : FindValue(doc, "modelName") ?? string.Empty,
+            ContentDirectoryServiceType = serviceType,
+            ContentDirectoryControlUrl = string.IsNullOrWhiteSpace(controlUrl)
+                ? string.Empty
+                : ResolveUrl(baseUri, controlUrl),
+            AvTransportServiceType = avType,
+            AvTransportControlUrl = string.IsNullOrWhiteSpace(avControl)
+                ? string.Empty
+                : ResolveUrl(baseUri, avControl),
+            IsOnline = true,
+            ShareCount = 0
+        };
     }
 
     private static string ResolveUrl(Uri baseUri, string value)

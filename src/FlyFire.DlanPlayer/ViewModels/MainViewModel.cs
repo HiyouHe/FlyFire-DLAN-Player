@@ -256,9 +256,12 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var device in devices)
                 Devices.Add(device);
 
+            var browsableCount = Devices.Count(d => d.CanBrowseShares);
             DeviceStatusText = Devices.Count == 0
-                ? "未发现共享设备，请检查网络或设备共享服务"
-                : $"发现 {Devices.Count} 台共享设备";
+                ? "未发现设备，请检查网络或设备共享服务"
+                : browsableCount == 0
+                    ? $"发现 {Devices.Count} 台设备，均未提供共享服务（灰色不可选）"
+                    : $"发现 {Devices.Count} 台设备（{browsableCount} 台可浏览共享）";
             StatusText = DeviceStatusText;
 
             if (SelectedDevice is not null)
@@ -269,6 +272,15 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     SelectedDevice = null;
                     MediaItems.Clear();
+                    SetScene(AppScene.Welcome);
+                }
+                else if (!refreshed.CanBrowseShares)
+                {
+                    // 刷新后设备不再提供共享服务：取消选中，避免继续浏览已失效的内容
+                    SelectedDevice = null;
+                    MediaItems.Clear();
+                    IsShareEmpty = true;
+                    EmptyHintText = "该设备未提供共享服务，无法浏览内容";
                     SetScene(AppScene.Welcome);
                 }
                 else
@@ -293,6 +305,16 @@ public sealed partial class MainViewModel : ObservableObject
         if (device is null || !device.IsOnline)
             return;
 
+        // 没有 ContentDirectory 共享服务的设备（含纯投屏设备）在列表中置灰且不可选；
+        // 投屏能力仍通过底部「投屏」菜单使用，不影响共享浏览流程。
+        if (!device.CanBrowseShares)
+        {
+            StatusText = device.CanCast
+                ? $"{device.Name} 是投屏接收端，无共享服务；可通过底部「投屏」推送媒体"
+                : $"{device.Name} 未提供可用服务，无法选择";
+            return;
+        }
+
         foreach (var item in Devices)
             item.IsSelected = item == device;
 
@@ -301,19 +323,6 @@ public sealed partial class MainViewModel : ObservableObject
         browseHistory.Clear();
         browsePathHistory.Clear();
         GoBackCommand.NotifyCanExecuteChanged();
-
-        // 纯投屏渲染器（只有 AVTransport）没有可浏览的共享内容，直接进入欢迎视图并提示可投屏
-        if (!device.CanBrowseShares)
-        {
-            MediaItems.Clear();
-            IsShareEmpty = true;
-            EmptyHintText = "该设备是投屏接收端，无共享内容可浏览；可点「投屏」把当前媒体推送到它。";
-            SetScene(AppScene.Browse);
-            StatusText = device.CanCast
-                ? $"{device.Name} · 投屏设备（可在底部「投屏」中选择）"
-                : $"{device.Name} · 无可浏览内容";
-            return;
-        }
 
         await LoadSharesAsync(device, "0", device.Name);
     }
