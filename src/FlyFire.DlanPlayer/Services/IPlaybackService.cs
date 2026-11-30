@@ -17,6 +17,9 @@ public interface IPlaybackService
     int Volume { get; set; }
     float Rate { get; set; }
     bool IsPlaying { get; }
+    string? CurrentAudioDeviceId { get; }
+    IReadOnlyList<AudioDeviceOption> GetAudioDevices();
+    void SetAudioDevice(string? deviceId);
     void ReleaseMedia();
     event Action? StateChanged;
     event Action<long, long>? TimeChanged;

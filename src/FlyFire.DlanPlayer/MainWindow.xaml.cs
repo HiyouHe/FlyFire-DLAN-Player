@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private MainViewModel? viewModel;
     private bool seeking;
     private WindowState previousWindowState = WindowState.Normal;
+    private bool previousTopmost;
+    private bool isTrueFullscreen;
 
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
@@ -25,6 +27,7 @@ public partial class MainWindow : Window
     // VideoView 的 HwndHost 是原生子窗口，会吞掉 WPF 的鼠标事件；
     // 需要子类化该子窗口才能收到双击视频画面的消息。
     private const int GWLP_WNDPROC = -4;
+    private const uint WM_LBUTTONDOWN = 0x0201;
     private const uint WM_LBUTTONDBLCLK = 0x0203;
 
     private delegate IntPtr VideoWndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -33,6 +36,9 @@ public partial class MainWindow : Window
     private IntPtr hookedVideoHandle = IntPtr.Zero;
     private IntPtr previousVideoProcPtr = IntPtr.Zero;
     private DateTime lastVideoDoubleClick = DateTime.MinValue;
+    private DateTime lastVideoClick = DateTime.MinValue;
+    private int lastVideoClickX;
+    private int lastVideoClickY;
 
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
     private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
@@ -114,7 +120,8 @@ public partial class MainWindow : Window
             }
         }
 
-        if (msg == WM_GETMINMAXINFO)
+        // 普通最大化限制在工作区避开任务栏；真全屏时不限制，让画面覆盖任务栏。
+        if (msg == WM_GETMINMAXINFO && !isTrueFullscreen)
         {
             var workArea = SystemParameters.WorkArea; // 不含任务栏的工作区（DIP）
             var dpi = VisualTreeHelper.GetDpi(this);
@@ -163,11 +170,16 @@ public partial class MainWindow : Window
             if (fullscreen)
             {
                 previousWindowState = WindowState;
+                previousTopmost = Topmost;
+                isTrueFullscreen = true;
+                Topmost = true; // 覆盖其他悬浮窗
                 WindowState = WindowState.Maximized;
             }
             else
             {
                 WindowState = previousWindowState == WindowState.Maximized ? WindowState.Normal : previousWindowState;
+                Topmost = previousTopmost;
+                isTrueFullscreen = false;
             }
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateVideoViews));
@@ -222,6 +234,26 @@ public partial class MainWindow : Window
 
     private IntPtr VideoHwndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        // "static" 子窗口不一定带 CS_DBLCLKS，未必产生 DBLCLK 消息：
+        // 自己按双击时间/距离阈值判定，保证双击画面一定能触发全屏。
+        if (msg == WM_LBUTTONDOWN)
+        {
+            var bits = lParam.ToInt64();
+            var x = unchecked((short)(bits & 0xFFFF));
+            var y = unchecked((short)((bits >> 16) & 0xFFFF));
+            var now = DateTime.UtcNow;
+            if ((now - lastVideoClick).TotalMilliseconds <= 400 &&
+                Math.Abs(x - lastVideoClickX) <= 6 && Math.Abs(y - lastVideoClickY) <= 6)
+            {
+                lastVideoClick = DateTime.MinValue;
+                ToggleFromVideoDoubleClick();
+                return IntPtr.Zero;
+            }
+            lastVideoClick = now;
+            lastVideoClickX = x;
+            lastVideoClickY = y;
+        }
+
         if (msg == WM_LBUTTONDBLCLK)
         {
             ToggleFromVideoDoubleClick();
@@ -251,6 +283,68 @@ public partial class MainWindow : Window
         if (e.OriginalSource is Button or Slider or TextBox or MenuItem)
             return;
         ToggleFromVideoDoubleClick();
+    }
+
+    private void AudioButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || viewModel is null)
+            return;
+
+        AudioMenu.Items.Clear();
+        var current = viewModel.PlaybackService.CurrentAudioDeviceId;
+
+        var defaultItem = new MenuItem
+        {
+            Header = "系统默认",
+            IsCheckable = true,
+            IsChecked = string.IsNullOrWhiteSpace(current),
+            Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200))
+        };
+        defaultItem.Click += (_, _) =>
+        {
+            viewModel.PlaybackService.SetAudioDevice(null);
+            StatusHint("音频输出已切换为系统默认");
+        };
+        AudioMenu.Items.Add(defaultItem);
+
+        var devices = viewModel.PlaybackService.GetAudioDevices();
+        if (devices.Count == 0)
+        {
+            AudioMenu.Items.Add(new MenuItem
+            {
+                Header = "未枚举到可选设备（使用系统默认）",
+                IsEnabled = false,
+                Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
+            });
+        }
+        else
+        {
+            foreach (var device in devices)
+            {
+                var item = new MenuItem
+                {
+                    Header = device.DisplayName,
+                    Tag = device.DeviceIdentifier,
+                    IsCheckable = true,
+                    IsChecked = string.Equals(current, device.DeviceIdentifier, StringComparison.Ordinal)
+                };
+                item.Click += (_, _) =>
+                {
+                    viewModel.PlaybackService.SetAudioDevice(device.DeviceIdentifier);
+                    StatusHint($"音频输出：{device.DisplayName}");
+                };
+                AudioMenu.Items.Add(item);
+            }
+        }
+
+        AudioMenu.PlacementTarget = btn;
+        AudioMenu.IsOpen = true;
+    }
+
+    private void StatusHint(string text)
+    {
+        if (viewModel is not null)
+            viewModel.StatusText = text;
     }
 
     private void RateButton_Click(object sender, RoutedEventArgs e)

@@ -138,6 +138,35 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public bool IsPlaying => mediaPlayer?.IsPlaying ?? false;
 
+    public string? CurrentAudioDeviceId => mediaPlayer?.OutputDevice;
+
+    public IReadOnlyList<AudioDeviceOption> GetAudioDevices()
+    {
+        if (mediaPlayer is null)
+            return [];
+
+        try
+        {
+            return mediaPlayer.AudioOutputDeviceEnum
+                .Select(d => new AudioDeviceOption(d.DeviceIdentifier, d.Description))
+                .ToList();
+        }
+        catch
+        {
+            // 某些音频输出模块不支持枚举设备，返回空列表即可（仍可用系统默认）
+            return [];
+        }
+    }
+
+    public void SetAudioDevice(string? deviceId)
+    {
+        if (mediaPlayer is null)
+            return;
+
+        // module 传 null 表示使用当前音频输出模块，deviceId 为 null 时恢复系统默认
+        mediaPlayer.SetOutputDevice(deviceId!, null!);
+    }
+
     public float Rate
     {
         get => mediaPlayer?.Rate ?? 1f;
