@@ -41,8 +41,11 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             Volume = volume
         };
 
-        mediaPlayer.TimeChanged += (_, e) => TimeChanged?.Invoke(e.Time, mediaPlayer.Length);
-        mediaPlayer.LengthChanged += (_, e) => TimeChanged?.Invoke(mediaPlayer.Time, e.Length);
+        // libVLC 的 Time/Length 单位是毫秒，界面统一按秒显示与拖动，必须在这里换算。
+        mediaPlayer.TimeChanged += (_, e) =>
+            TimeChanged?.Invoke(ToSeconds(e.Time), ToSeconds(mediaPlayer.Length));
+        mediaPlayer.LengthChanged += (_, e) =>
+            TimeChanged?.Invoke(ToSeconds(mediaPlayer.Time), ToSeconds(e.Length));
         mediaPlayer.Playing += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
@@ -106,17 +109,21 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         media?.Dispose();
     }
 
+    /// <summary>秒。写入时换算成 libVLC 需要的毫秒。</summary>
     public long Time
     {
-        get => mediaPlayer?.Time ?? 0;
+        get => ToSeconds(mediaPlayer?.Time ?? 0);
         set
         {
             if (mediaPlayer is not null)
-                mediaPlayer.Time = value;
+                mediaPlayer.Time = value * 1000;
         }
     }
 
-    public long Length => mediaPlayer?.Length ?? 0;
+    /// <summary>秒。总时长未知（libVLC 返回负值）时按 0 处理。</summary>
+    public long Length => ToSeconds(mediaPlayer?.Length ?? 0);
+
+    private static long ToSeconds(long milliseconds) => milliseconds <= 0 ? 0 : milliseconds / 1000;
 
     public int Volume
     {

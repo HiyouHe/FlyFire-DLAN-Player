@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using FlyFire.DlanPlayer.Models;
 using FlyFire.DlanPlayer.ViewModels;
 
@@ -20,6 +21,34 @@ public partial class MainWindow : Window
 
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
+
+    // VideoView 的 HwndHost 是原生子窗口，会吞掉 WPF 的鼠标事件；
+    // 需要子类化该子窗口才能收到双击视频画面的消息。
+    private const int GWLP_WNDPROC = -4;
+    private const uint WM_LBUTTONDBLCLK = 0x0203;
+
+    private delegate IntPtr VideoWndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private VideoWndProcDelegate? videoWndProc;
+    private IntPtr hookedVideoHandle = IntPtr.Zero;
+    private IntPtr previousVideoProcPtr = IntPtr.Zero;
+    private DateTime lastVideoDoubleClick = DateTime.MinValue;
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
+    private static extern IntPtr CallWindowProc(IntPtr prev, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
+    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    private static IntPtr SetWindowProc(IntPtr hWnd, IntPtr newProc) => IntPtr.Size == 8
+        ? SetWindowLongPtr(hWnd, GWLP_WNDPROC, newProc)
+        : new IntPtr(SetWindowLong(hWnd, GWLP_WNDPROC, newProc.ToInt32()));
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X; public int Y; }
@@ -68,6 +97,23 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // 兜底：WS_EX_TRANSPARENT 的 HwndHost 可能把鼠标消息交给父窗口，
+        // 此时在主窗口按坐标判定双击是否落在播放区。
+        if (msg == WM_LBUTTONDBLCLK && viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
+        {
+            var bits = lParam.ToInt64();
+            var point = new System.Windows.Point(
+                unchecked((short)(bits & 0xFFFF)), unchecked((short)((bits >> 16) & 0xFFFF)));
+            var center = CenterArea.TransformToAncestor(this)
+                .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
+            if (center.Contains(point))
+            {
+                ToggleFromVideoDoubleClick();
+                handled = true;
+                return IntPtr.Zero;
+            }
+        }
+
         if (msg == WM_GETMINMAXINFO)
         {
             var workArea = SystemParameters.WorkArea; // 不含任务栏的工作区（DIP）
@@ -109,7 +155,12 @@ public partial class MainWindow : Window
     {
         if (e.PropertyName == nameof(MainViewModel.IsFullscreen))
         {
-            if (viewModel?.IsFullscreen == true)
+            var fullscreen = viewModel?.IsFullscreen == true;
+            // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后恢复 240 宽度
+            LeftColumn.Width = new GridLength(fullscreen ? 0 : 240);
+            RightColumn.Width = new GridLength(fullscreen ? 0 : 240);
+
+            if (fullscreen)
             {
                 previousWindowState = WindowState;
                 WindowState = WindowState.Maximized;
@@ -118,6 +169,8 @@ public partial class MainWindow : Window
             {
                 WindowState = previousWindowState == WindowState.Maximized ? WindowState.Normal : previousWindowState;
             }
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateVideoViews));
         }
 
         if (e.PropertyName == nameof(MainViewModel.Scene))
@@ -130,21 +183,64 @@ public partial class MainWindow : Window
             return;
 
         var mediaPlayer = viewModel.PlaybackService.MediaPlayer;
-        if (viewModel.Scene == AppScene.Fullscreen)
+        var shouldShowVideo = viewModel.Scene is AppScene.Playing or AppScene.Fullscreen;
+        var target = shouldShowVideo ? mediaPlayer : null;
+        if (VideoView.MediaPlayer != target)
+            VideoView.MediaPlayer = target;
+
+        if (shouldShowVideo && mediaPlayer is not null)
+            HookVideoViewDoubleClick();
+    }
+
+    /// <summary>子类化 VideoView 的原生子窗口，捕获双击画面以切换全屏。</summary>
+    private void HookVideoViewDoubleClick()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            FullscreenVideoView.MediaPlayer = mediaPlayer;
-            VideoView.MediaPlayer = null;
-        }
-        else if (viewModel.Scene == AppScene.Playing)
+            IntPtr hwnd;
+            try
+            {
+                var host = VideoView.Template?.FindName("PART_PlayerHost", VideoView) as HwndHost;
+                hwnd = host?.Handle ?? IntPtr.Zero;
+            }
+            catch
+            {
+                return; // HwndHost 尚未创建
+            }
+
+            if (hwnd == IntPtr.Zero || hwnd == hookedVideoHandle)
+                return;
+
+            if (hookedVideoHandle != IntPtr.Zero && previousVideoProcPtr != IntPtr.Zero)
+                SetWindowProc(hookedVideoHandle, previousVideoProcPtr);
+
+            hookedVideoHandle = hwnd;
+            videoWndProc = VideoHwndProc; // 保持委托存活，避免被 GC 回收后回调崩溃
+            previousVideoProcPtr = SetWindowProc(hwnd, Marshal.GetFunctionPointerForDelegate(videoWndProc));
+        });
+    }
+
+    private IntPtr VideoHwndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == WM_LBUTTONDBLCLK)
         {
-            VideoView.MediaPlayer = mediaPlayer;
-            FullscreenVideoView.MediaPlayer = null;
+            ToggleFromVideoDoubleClick();
+            return IntPtr.Zero;
         }
-        else
-        {
-            VideoView.MediaPlayer = null;
-            FullscreenVideoView.MediaPlayer = null;
-        }
+
+        return previousVideoProcPtr == IntPtr.Zero
+            ? DefWindowProc(hWnd, msg, wParam, lParam)
+            : CallWindowProc(previousVideoProcPtr, hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>原生视频窗口和主窗口都可能收到双击，用时间窗去重避免切换两次。</summary>
+    private void ToggleFromVideoDoubleClick()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - lastVideoDoubleClick).TotalMilliseconds < 300)
+            return;
+        lastVideoDoubleClick = now;
+        viewModel?.ToggleFullscreenCommand.Execute(null);
     }
 
     private void CenterArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -154,7 +250,7 @@ public partial class MainWindow : Window
         // 双击按钮/滑块等交互控件时不触发全屏
         if (e.OriginalSource is Button or Slider or TextBox or MenuItem)
             return;
-        viewModel?.ToggleFullscreenCommand.Execute(null);
+        ToggleFromVideoDoubleClick();
     }
 
     private void RateButton_Click(object sender, RoutedEventArgs e)

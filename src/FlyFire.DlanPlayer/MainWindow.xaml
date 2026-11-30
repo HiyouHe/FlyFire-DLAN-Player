@@ -109,9 +109,9 @@
 
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="240"/>
+                <ColumnDefinition x:Name="LeftColumn" Width="240"/>
+                <ColumnDefinition x:Name="CenterColumn" Width="*"/>
+                <ColumnDefinition x:Name="RightColumn" Width="240"/>
             </Grid.ColumnDefinitions>
 
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}"
@@ -282,7 +282,8 @@
                                Visibility="{Binding IsShareEmpty, Converter={StaticResource BoolToVisibility}}"/>
                 </Grid>
 
-                <Grid Visibility="{Binding IsPlayingScene, Converter={StaticResource BoolToVisibility}}">
+                <!-- 单一 VideoView 常驻：播放与全屏共用同一个 HwndHost，避免切换视图时黑屏 -->
+                <Grid Visibility="{Binding IsVideoVisible, Converter={StaticResource BoolToVisibility}}">
                     <vlc:VideoView x:Name="VideoView"/>
                     <Grid Visibility="{Binding IsPlaybackUnavailable, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -307,20 +308,6 @@
                     </Border>
                 </Grid>
 
-                <Grid Visibility="{Binding IsFullscreenScene, Converter={StaticResource BoolToVisibility}}">
-                    <vlc:VideoView x:Name="FullscreenVideoView"/>
-                    <Grid Visibility="{Binding IsPlaybackUnavailable, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="该媒体没有可直接播放的地址" Foreground="{StaticResource DangerBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"/>
-                    </Grid>
-                    <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
-                            Padding="24,16" Margin="0,0,0,40" Background="#99000000"
-                            Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Text="{Binding SubtitleText}" TextWrapping="Wrap"
-                                   TextAlignment="Center" FontSize="24" Foreground="#FFFFFF"
-                                   HorizontalAlignment="Center"/>
-                    </Border>
-                </Grid>
             </Grid>
 
             <Border Grid.Column="2" Background="{StaticResource PanelBrush}"
@@ -417,7 +404,8 @@
         </Grid>
 
         <Border Grid.Row="4" Height="52" Background="{StaticResource ControlBrush}"
-                BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,1,0,0">
+                BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,1,0,0"
+                Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
             <Grid Margin="14,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>

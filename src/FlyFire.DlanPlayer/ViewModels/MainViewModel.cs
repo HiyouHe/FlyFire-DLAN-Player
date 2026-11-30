@@ -105,6 +105,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool isBrowseScene;
     [ObservableProperty] private bool isPlayingScene;
     [ObservableProperty] private bool isFullscreenScene;
+    [ObservableProperty] private bool isVideoVisible;
     [ObservableProperty] private bool isFullscreen;
     [ObservableProperty] private bool isRuntimeReady;
     [ObservableProperty]
@@ -568,6 +569,8 @@ public sealed partial class MainViewModel : ObservableObject
         IsBrowseScene = value == AppScene.Browse;
         IsPlayingScene = value == AppScene.Playing;
         IsFullscreenScene = value == AppScene.Fullscreen;
+        // 播放与全屏共用同一个 VideoView，切换场景时不能隐藏视频画面
+        IsVideoVisible = value is AppScene.Playing or AppScene.Fullscreen;
         IsFullscreen = value == AppScene.Fullscreen;
 
         TitleContext = value switch
