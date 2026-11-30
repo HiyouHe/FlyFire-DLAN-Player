@@ -1,4 +1,5 @@
 ﻿using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -18,8 +19,10 @@ public partial class MainWindow : Window
     private MainViewModel? viewModel;
     private bool seeking;
     private WindowState previousWindowState = WindowState.Normal;
+    private Rect previousWindowRect;
     private bool previousTopmost;
     private bool isTrueFullscreen;
+    private double pendingSeekSeconds = -1;
 
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
@@ -105,7 +108,9 @@ public partial class MainWindow : Window
 
         // 全局鼠标钩子不依赖 HwndHost 的句柄创建时机，双击视频最可靠
         mouseHookProc = MouseHookCallback;
-        mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProc, GetModuleHandle(null), 0);
+        var moduleName = Process.GetCurrentProcess().MainModule?.ModuleName;
+        mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProc, GetModuleHandle(moduleName), 0);
+        LogDoubleClick($"钩子安装 handle={mouseHookHandle} err={Marshal.GetLastWin32Error()} module={moduleName}");
     }
 
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
@@ -126,19 +131,41 @@ public partial class MainWindow : Window
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDBLCLK &&
-            viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen &&
-            mainWindowHandle != IntPtr.Zero && GetForegroundWindow() == mainWindowHandle)
+        if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDBLCLK)
         {
             var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
             var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
             var center = CenterArea.TransformToAncestor(this)
                 .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
-            if (center.Contains(local))
+            var foreground = GetForegroundWindow();
+            var hit = center.Contains(local);
+            LogDoubleClick($"DBLCLK scene={viewModel?.Scene} fg={foreground} main={mainWindowHandle} local={local} center={center} hit={hit}");
+            if (hit && viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen &&
+                mainWindowHandle != IntPtr.Zero && foreground == mainWindowHandle)
+            {
                 ToggleFromVideoDoubleClick();
+            }
         }
 
         return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+    }
+
+    private static void LogDoubleClick(string message)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "FlyFire DLAN Player", "logs");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(
+                Path.Combine(dir, "doubleclick.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // 日志失败不影响播放
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -193,14 +220,26 @@ public partial class MainWindow : Window
             if (fullscreen)
             {
                 previousWindowState = WindowState;
+                previousWindowRect = new Rect(Left, Top, Width, Height);
                 previousTopmost = Topmost;
                 isTrueFullscreen = true;
+
+                // 不用 Maximized（仍会被 Windows 限制在工作区），直接按整屏尺寸定位
+                WindowState = WindowState.Normal;
+                Left = SystemParameters.VirtualScreenLeft;
+                Top = SystemParameters.VirtualScreenTop;
+                Width = SystemParameters.VirtualScreenWidth;
+                Height = SystemParameters.VirtualScreenHeight;
                 Topmost = true; // 覆盖其他悬浮窗
-                WindowState = WindowState.Maximized;
             }
             else
             {
-                WindowState = previousWindowState == WindowState.Maximized ? WindowState.Normal : previousWindowState;
+                WindowState = WindowState.Normal;
+                Left = previousWindowRect.Left;
+                Top = previousWindowRect.Top;
+                Width = previousWindowRect.Width;
+                Height = previousWindowRect.Height;
+                WindowState = previousWindowState;
                 Topmost = previousTopmost;
                 isTrueFullscreen = false;
             }
@@ -231,7 +270,16 @@ public partial class MainWindow : Window
         if ((now - lastVideoDoubleClick).TotalMilliseconds < 300)
             return;
         lastVideoDoubleClick = now;
+        LogDoubleClick("触发全屏切换");
         viewModel?.ToggleFullscreenCommand.Execute(null);
+    }
+
+    private void VideoHitArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2)
+            return;
+        LogDoubleClick("透明命中层收到双击");
+        ToggleFromVideoDoubleClick();
     }
 
     private void CenterArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -357,14 +405,33 @@ public partial class MainWindow : Window
             viewModel.ToggleFullscreenCommand.Execute(null);
     }
 
-    private void SeekSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e) => seeking = true;
+    private void SeekSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        seeking = true;
+        pendingSeekSeconds = -1;
+        if (viewModel is not null)
+            viewModel.IsSeeking = true;
+    }
 
-    private void SeekSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e) => seeking = false;
+    private void SeekSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        seeking = false;
+        if (viewModel is not null)
+        {
+            viewModel.IsSeeking = false;
+            if (pendingSeekSeconds >= 0)
+                viewModel.SeekCommand.Execute(pendingSeekSeconds);
+        }
+        pendingSeekSeconds = -1;
+    }
 
     private void SeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (seeking && viewModel is not null)
-            viewModel.SeekCommand.Execute(SeekSlider.Value);
+        // 拖动过程中只记录目标位置，松开后只 Seek 一次，避免频繁 Seek 与回调重入导致崩溃
+        if (!seeking || double.IsNaN(SeekSlider.Value) || double.IsInfinity(SeekSlider.Value))
+            return;
+        var max = Math.Max(0, SeekSlider.Maximum);
+        pendingSeekSeconds = Math.Clamp(SeekSlider.Value, 0, max);
     }
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

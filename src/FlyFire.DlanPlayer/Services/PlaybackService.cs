@@ -115,8 +115,10 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         get => ToSeconds(mediaPlayer?.Time ?? 0);
         set
         {
-            if (mediaPlayer is not null)
-                mediaPlayer.Time = value * 1000;
+            if (mediaPlayer is null)
+                return;
+            var seconds = Math.Clamp(value, 0, Math.Max(0, ToSeconds(mediaPlayer.Length)));
+            mediaPlayer.Time = seconds * 1000;
         }
     }
 

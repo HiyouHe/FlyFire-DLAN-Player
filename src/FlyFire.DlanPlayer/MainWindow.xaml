@@ -21,7 +21,7 @@
     <!-- 自绘标题栏：用 WindowChrome 接管窗口边框，消除顶部白边并保留拖拽缩放 -->
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="0"
-                            ResizeBorderThickness="6"
+                            ResizeBorderThickness="6,0,6,6"
                             GlassFrameThickness="0"
                             CornerRadius="0"
                             UseAeroCaptionButtons="False"/>
@@ -285,6 +285,9 @@
                 <!-- 单一 VideoView 常驻：播放与全屏共用同一个 HwndHost，避免切换视图时黑屏 -->
                 <Grid Visibility="{Binding IsVideoVisible, Converter={StaticResource BoolToVisibility}}">
                     <vlc:VideoView x:Name="VideoView"/>
+                    <!-- 透明命中层：即使 HwndHost 吞掉原生鼠标消息，WPF 命中测试仍有机会收到双击 -->
+                    <Border Background="Transparent" Panel.ZIndex="1"
+                            PreviewMouseLeftButtonDown="VideoHitArea_PreviewMouseLeftButtonDown"/>
                     <Grid Visibility="{Binding IsPlaybackUnavailable, Converter={StaticResource BoolToVisibility}}">
                         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
                             <TextBlock Text="该媒体没有可直接播放的地址" Foreground="{StaticResource DangerBrush}"

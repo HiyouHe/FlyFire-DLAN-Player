@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FlyFire.DlanPlayer.Models;
@@ -48,8 +49,19 @@ public sealed partial class MainViewModel : ObservableObject
         playbackService.StateChanged += () => IsPlaying = playbackService.IsPlaying;
         playbackService.TimeChanged += (time, length) =>
         {
-            TimeSeconds = time;
-            LengthSeconds = length;
+            void Apply()
+            {
+                // 拖动进度条期间不回写当前时间，避免滑块跳动与 Seek 重入
+                if (!IsSeeking)
+                    TimeSeconds = time;
+                LengthSeconds = length;
+            }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                Apply();
+            else
+                dispatcher.BeginInvoke(Apply);
         };
 
         InitializeCommand = new AsyncRelayCommand(InitializeAsync);
@@ -76,7 +88,7 @@ public sealed partial class MainViewModel : ObservableObject
         });
         PreviousCommand = new RelayCommand(Previous);
         NextCommand = new RelayCommand(Next);
-        SeekCommand = new RelayCommand<double>(value => playbackService.Time = (long)value);
+        SeekCommand = new RelayCommand<double>(Seek);
         VolumeCommand = new RelayCommand<double>(value => playbackService.Volume = (int)value);
         ToggleFullscreenCommand = new RelayCommand(ToggleFullscreen);
         RetryDownloadCommand = new AsyncRelayCommand(InitializeAsync);
@@ -127,6 +139,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool isPlaybackUnavailable;
     [ObservableProperty] private long timeSeconds;
     [ObservableProperty] private long lengthSeconds;
+    [ObservableProperty] private bool isSeeking;
     [ObservableProperty] private int volume = 70;
     [ObservableProperty] private float playbackRate = 1f;
     [ObservableProperty] private string subtitleText = string.Empty;
@@ -148,6 +161,17 @@ public sealed partial class MainViewModel : ObservableObject
         if (seconds < 0)
             seconds = 0;
         return $"{seconds / 60:00}:{seconds % 60:00}";
+    }
+
+    private void Seek(double value)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value))
+            return;
+
+        var max = Math.Max(0, LengthSeconds);
+        var seconds = (long)Math.Clamp(Math.Round(value), 0, max);
+        playbackService.Time = seconds;
+        TimeSeconds = seconds;
     }
 
     partial void OnTimeSecondsChanged(long value) => OnPropertyChanged(nameof(TimeText));
