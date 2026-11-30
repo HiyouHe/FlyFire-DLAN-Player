@@ -15,7 +15,9 @@ public interface IPlaybackService
     long Time { get; set; }
     long Length { get; }
     int Volume { get; set; }
+    float Rate { get; set; }
     bool IsPlaying { get; }
+    void ReleaseMedia();
     event Action? StateChanged;
     event Action<long, long>? TimeChanged;
 }

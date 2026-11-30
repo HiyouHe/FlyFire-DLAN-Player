@@ -22,6 +22,9 @@ public partial class App : Application
         collection.AddSingleton<ILibVlcRuntimeService, LibVlcRuntimeService>();
         collection.AddSingleton<IPlaybackService, PlaybackService>();
         collection.AddSingleton<IFileDialogService, FileDialogService>();
+        collection.AddSingleton<ICastService, CastService>();
+        collection.AddSingleton<ICacheService, CacheService>();
+        collection.AddSingleton<ISubtitleService, SubtitleService>();
         collection.AddSingleton<MainViewModel>();
 
         services = collection.BuildServiceProvider();
@@ -33,6 +36,12 @@ public partial class App : Application
             settings.Owner = MainWindow;
             settings.ShowDialog();
         };
+        main.AboutRequested += () =>
+        {
+            var about = new AboutWindow(main);
+            about.Owner = MainWindow;
+            about.ShowDialog();
+        };
 
         MainWindow = new MainWindow { DataContext = main };
         MainWindow.Show();
@@ -42,8 +51,10 @@ public partial class App : Application
     {
         if (services is not null)
         {
-            if (services.GetService<IPlaybackService>() is IDisposable disposable)
-                disposable.Dispose();
+            if (services.GetService<IPlaybackService>() is IDisposable playback)
+                playback.Dispose();
+            if (services.GetService<ISubtitleService>() is IDisposable subtitle)
+                subtitle.Dispose();
             services.Dispose();
         }
 

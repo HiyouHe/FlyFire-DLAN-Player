@@ -11,7 +11,8 @@ namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
 /// 基于 SSDP 的真实 DLNA 设备发现。
-/// 只收录提供 ContentDirectory 服务的 MediaServer，不返回任何示例设备。
+/// 收录提供 ContentDirectory 的 MediaServer（可浏览共享）或 AVTransport 的 MediaRenderer（可投屏），
+/// 不返回任何示例设备。
 /// </summary>
 public sealed class DlanDiscoveryService : IDlanDiscoveryService
 {
@@ -182,18 +183,26 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
                 .FirstOrDefault(e => e.Name.LocalName == "service" &&
                     (FindValue(e, "serviceType") ?? string.Empty)
                         .Contains("ContentDirectory", StringComparison.OrdinalIgnoreCase));
-            if (service is null)
+
+            // 投屏渲染器可能只有 AVTransport 而没有 ContentDirectory
+            var avService = doc.Descendants()
+                .FirstOrDefault(e => e.Name.LocalName == "service" &&
+                    (FindValue(e, "serviceType") ?? string.Empty)
+                        .Contains("AVTransport", StringComparison.OrdinalIgnoreCase));
+
+            if (service is null && avService is null)
                 return null;
 
-            var serviceType = FindValue(service, "serviceType") ?? string.Empty;
-            var controlUrl = FindValue(service, "controlURL") ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(controlUrl))
-                return null;
+            var serviceType = service is null ? string.Empty : FindValue(service, "serviceType") ?? string.Empty;
+            var controlUrl = service is null ? string.Empty : FindValue(service, "controlURL") ?? string.Empty;
 
             var baseUrl = FindValue(doc, "URLBase");
             var baseUri = Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBase)
                 ? parsedBase
                 : new Uri(location);
+
+            var avType = avService is null ? string.Empty : FindValue(avService, "serviceType") ?? string.Empty;
+            var avControl = avService is null ? string.Empty : FindValue(avService, "controlURL") ?? string.Empty;
 
             return new DlanDevice
             {
@@ -203,7 +212,13 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
                 Usn = FindValue(doc, "UDN") ?? location,
                 ModelName = FindValue(doc, "modelName") ?? string.Empty,
                 ContentDirectoryServiceType = serviceType,
-                ContentDirectoryControlUrl = ResolveUrl(baseUri, controlUrl),
+                ContentDirectoryControlUrl = string.IsNullOrWhiteSpace(controlUrl)
+                    ? string.Empty
+                    : ResolveUrl(baseUri, controlUrl),
+                AvTransportServiceType = avType,
+                AvTransportControlUrl = string.IsNullOrWhiteSpace(avControl)
+                    ? string.Empty
+                    : ResolveUrl(baseUri, avControl),
                 IsOnline = true,
                 ShareCount = 0
             };

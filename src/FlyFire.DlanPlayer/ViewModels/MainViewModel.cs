@@ -14,6 +14,9 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ILibVlcRuntimeService runtimeService;
     private readonly IPlaybackService playbackService;
     private readonly IFileDialogService fileDialogService;
+    private readonly ICastService castService;
+    private readonly ICacheService cacheService;
+    private readonly ISubtitleService subtitleService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
@@ -26,13 +29,21 @@ public sealed partial class MainViewModel : ObservableObject
         IShareBrowseService shareService,
         ILibVlcRuntimeService runtimeService,
         IPlaybackService playbackService,
-        IFileDialogService fileDialogService)
+        IFileDialogService fileDialogService,
+        ICastService castService,
+        ICacheService cacheService,
+        ISubtitleService subtitleService)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
         this.runtimeService = runtimeService;
         this.playbackService = playbackService;
         this.fileDialogService = fileDialogService;
+        this.castService = castService;
+        this.cacheService = cacheService;
+        this.subtitleService = subtitleService;
+
+        subtitleService.SubtitleChanged += text => SubtitleText = text;
 
         playbackService.StateChanged += () => IsPlaying = playbackService.IsPlaying;
         playbackService.TimeChanged += (time, length) =>
@@ -48,7 +59,21 @@ public sealed partial class MainViewModel : ObservableObject
         OpenLocalFileCommand = new AsyncRelayCommand(OpenLocalFileAsync);
         GoBackCommand = new AsyncRelayCommand(GoBackAsync, () => browseHistory.Count > 0);
         PlayPauseCommand = new RelayCommand(() => playbackService.PlayPause());
-        StopCommand = new RelayCommand(() => playbackService.Stop());
+        StopCommand = new RelayCommand(() =>
+        {
+            playbackService.Stop();
+            if (IsSubtitleOn)
+            {
+                subtitleService.Stop();
+                IsSubtitleOn = false;
+                SubtitleText = string.Empty;
+            }
+            TimeSeconds = 0;
+            LengthSeconds = 0;
+            PlaybackRate = 1f;
+            SetScene(AppScene.Browse);
+            StatusText = "播放已停止，缓存已释放";
+        });
         PreviousCommand = new RelayCommand(Previous);
         NextCommand = new RelayCommand(Next);
         SeekCommand = new RelayCommand<double>(value => playbackService.Time = (long)value);
@@ -56,6 +81,15 @@ public sealed partial class MainViewModel : ObservableObject
         ToggleFullscreenCommand = new RelayCommand(ToggleFullscreen);
         RetryDownloadCommand = new AsyncRelayCommand(InitializeAsync);
         OpenSettingsCommand = new RelayCommand(OpenSettings);
+        OpenAboutCommand = new RelayCommand(() => AboutRequested?.Invoke());
+        SetRateCommand = new RelayCommand<float>(SetRate);
+        ToggleSubtitleCommand = new AsyncRelayCommand(ToggleSubtitleAsync, () => !IsBusy);
+        RemoveFromQueueCommand = new RelayCommand<MediaItem>(RemoveFromQueue);
+        ClearQueueCommand = new RelayCommand(ClearQueue);
+        ToggleQueueCommand = new RelayCommand(() => IsQueuePanelOpen = !IsQueuePanelOpen);
+        CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync);
+        ClearCacheCommand = new RelayCommand(ClearCache);
+        RefreshCacheSizeCommand = new RelayCommand(RefreshCacheSize);
 
         SetScene(AppScene.Download);
     }
@@ -93,6 +127,13 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private long timeSeconds;
     [ObservableProperty] private long lengthSeconds;
     [ObservableProperty] private int volume = 70;
+    [ObservableProperty] private float playbackRate = 1f;
+    [ObservableProperty] private string subtitleText = string.Empty;
+    [ObservableProperty] private bool isSubtitleOn;
+    [ObservableProperty] private string subtitleStatus = "未启用";
+    [ObservableProperty] private string cacheSizeText = "0 MB";
+    [ObservableProperty] private bool isQueuePanelOpen;
+    [ObservableProperty] private string castStatusText = string.Empty;
 
     public string VersionText => AppVersion.Display;
     public IPlaybackService PlaybackService => playbackService;
@@ -126,8 +167,18 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand ToggleFullscreenCommand { get; }
     public IAsyncRelayCommand RetryDownloadCommand { get; }
     public IRelayCommand OpenSettingsCommand { get; }
+    public IRelayCommand OpenAboutCommand { get; }
+    public IRelayCommand<float> SetRateCommand { get; }
+    public IAsyncRelayCommand ToggleSubtitleCommand { get; }
+    public IRelayCommand<MediaItem> RemoveFromQueueCommand { get; }
+    public IRelayCommand ClearQueueCommand { get; }
+    public IRelayCommand ToggleQueueCommand { get; }
+    public IAsyncRelayCommand<DlanDevice> CastToDeviceCommand { get; }
+    public IRelayCommand ClearCacheCommand { get; }
+    public IRelayCommand RefreshCacheSizeCommand { get; }
 
     public event Action? SettingsRequested;
+    public event Action? AboutRequested;
     public event Action? PlaybackReady;
 
     private async Task InitializeAsync()
@@ -179,6 +230,7 @@ public sealed partial class MainViewModel : ObservableObject
         Volume = playbackService.Volume;
 
         SetScene(AppScene.Welcome);
+        RefreshCacheSize();
         await DiscoverInternalAsync();
         IsBusy = false;
     }
@@ -249,6 +301,20 @@ public sealed partial class MainViewModel : ObservableObject
         browseHistory.Clear();
         browsePathHistory.Clear();
         GoBackCommand.NotifyCanExecuteChanged();
+
+        // 纯投屏渲染器（只有 AVTransport）没有可浏览的共享内容，直接进入欢迎视图并提示可投屏
+        if (!device.CanBrowseShares)
+        {
+            MediaItems.Clear();
+            IsShareEmpty = true;
+            EmptyHintText = "该设备是投屏接收端，无共享内容可浏览；可点「投屏」把当前媒体推送到它。";
+            SetScene(AppScene.Browse);
+            StatusText = device.CanCast
+                ? $"{device.Name} · 投屏设备（可在底部「投屏」中选择）"
+                : $"{device.Name} · 无可浏览内容";
+            return;
+        }
+
         await LoadSharesAsync(device, "0", device.Name);
     }
 
@@ -321,7 +387,9 @@ public sealed partial class MainViewModel : ObservableObject
         PlayingName = item.Name;
         PlayingMeta = $"{item.Source} · {item.Meta}";
         IsPlaybackUnavailable = false;
+        SubtitleText = string.Empty;
         playbackService.Play(item);
+        playbackService.Rate = PlaybackRate;
         SetScene(AppScene.Playing);
         StatusText = $"正在播放：{item.Name}";
     }
@@ -365,7 +433,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (Scene is AppScene.Browse or AppScene.Playing)
+        // 仅在真正播放时才允许全屏；Browse/Welcome 下进入全屏会得到空 VideoView（白屏）
+        if (Scene == AppScene.Playing && SelectedMedia is not null && SelectedMedia.IsPlayable)
         {
             previousScene = Scene;
             SetScene(AppScene.Fullscreen);
@@ -373,6 +442,114 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     private void OpenSettings() => SettingsRequested?.Invoke();
+
+    private void SetRate(float rate)
+    {
+        playbackService.Rate = rate;
+        PlaybackRate = rate;
+        StatusText = $"播放速度：{rate:0.##}×";
+    }
+
+    private async Task ToggleSubtitleAsync()
+    {
+        if (IsSubtitleOn)
+        {
+            subtitleService.Stop();
+            IsSubtitleOn = false;
+            SubtitleStatus = "已关闭";
+            StatusText = "AI 字幕已关闭";
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            if (!subtitleService.IsModelReady)
+            {
+                SubtitleStatus = "正在准备字幕模型…";
+                var ok = await subtitleService.EnsureModelAsync(
+                    new Progress<int>(),
+                    new Progress<string>(msg => { SubtitleStatus = msg; StatusText = msg; }));
+                if (!ok)
+                {
+                    SubtitleStatus = "字幕模型未就绪";
+                    StatusText = SubtitleStatus;
+                    return;
+                }
+            }
+
+            var started = await subtitleService.StartAsync(
+                new Progress<string>(msg => { SubtitleStatus = msg; StatusText = msg; }));
+            IsSubtitleOn = started;
+            SubtitleStatus = started ? subtitleService.ModelStatus : "启动失败";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void RemoveFromQueue(MediaItem? item)
+    {
+        if (item is null || item.IsPlaying)
+            return;
+        MediaItems.Remove(item);
+        IsShareEmpty = MediaItems.Count == 0;
+        StatusText = $"已从队列移除：{item.Name}";
+    }
+
+    private void ClearQueue()
+    {
+        foreach (var item in MediaItems.Where(i => !i.IsPlaying).ToList())
+            MediaItems.Remove(item);
+        IsShareEmpty = MediaItems.Count == 0;
+        StatusText = "队列已清空";
+    }
+
+    private async Task CastToDeviceAsync(DlanDevice? device)
+    {
+        if (device is null || !device.CanCast)
+        {
+            CastStatusText = "该设备不支持投屏";
+            StatusText = CastStatusText;
+            return;
+        }
+        if (SelectedMedia is null || !SelectedMedia.IsPlayable)
+        {
+            CastStatusText = "请先选择要投屏的媒体";
+            StatusText = CastStatusText;
+            return;
+        }
+
+        StatusText = $"正在投屏到 {device.Name}…";
+        CastStatusText = StatusText;
+        try
+        {
+            await castService.CastAsync(device, SelectedMedia);
+            CastStatusText = $"已投屏到 {device.Name}";
+            StatusText = CastStatusText;
+        }
+        catch (Exception ex)
+        {
+            CastStatusText = $"投屏失败：{ex.Message}";
+            StatusText = CastStatusText;
+        }
+    }
+
+    private void ClearCache()
+    {
+        var freed = cacheService.ClearCache();
+        RefreshCacheSize();
+        StatusText = $"已清理缓存 {freed / 1024 / 1024} MB";
+    }
+
+    private void RefreshCacheSize()
+    {
+        var bytes = cacheService.GetCacheSizeBytes();
+        CacheSizeText = bytes >= 1024 * 1024
+            ? $"{bytes / 1024 / 1024} MB"
+            : $"{bytes / 1024} KB";
+    }
 
     private void SetScene(AppScene value)
     {

@@ -76,13 +76,16 @@
                 <MenuItem Header="刷新设备" Command="{Binding RefreshDevicesCommand}"/>
             </MenuItem>
             <MenuItem Header="字幕">
-                <MenuItem Header="AI 字幕（保留入口）" IsEnabled="False"/>
+                <MenuItem Header="AI 字幕（实时识别）" Command="{Binding ToggleSubtitleCommand}"
+                          IsCheckable="True" IsChecked="{Binding IsSubtitleOn, Mode=OneWay}"/>
             </MenuItem>
             <MenuItem Header="工具">
                 <MenuItem Header="设置" Command="{Binding OpenSettingsCommand}"/>
+                <MenuItem Header="播放队列" Command="{Binding ToggleQueueCommand}" IsCheckable="True"
+                          IsChecked="{Binding IsQueuePanelOpen, Mode=OneWay}"/>
             </MenuItem>
             <MenuItem Header="帮助">
-                <MenuItem Header="关于 FlyFire" IsEnabled="False"/>
+                <MenuItem Header="关于 FlyFire" Command="{Binding OpenAboutCommand}"/>
             </MenuItem>
         </Menu>
 
@@ -95,9 +98,11 @@
                 <Border Width="1" Height="18" Background="{StaticResource BorderBrushKey}" Margin="4,0"/>
                 <Button Style="{StaticResource ToolButton}" Content="刷新设备"
                         Command="{Binding RefreshDevicesCommand}"/>
-                <Button Style="{StaticResource ToolButton}" Content="投屏" IsEnabled="False" ToolTip="扩展功能：投屏（保留入口）"/>
-                <Button Style="{StaticResource ToolButton}" Content="AI 字幕" IsEnabled="False" ToolTip="扩展功能：本地 AI 字幕（保留入口）"/>
-                <Button Style="{StaticResource ToolButton}" Content="队列" IsEnabled="False" ToolTip="扩展功能：播放队列（保留入口）"/>
+                <Button Style="{StaticResource ToolButton}" Content="投屏" Click="CastButton_Click" ToolTip="投屏到支持 AVTransport 的设备"/>
+                <Button Style="{StaticResource ToolButton}" Content="AI 字幕" Command="{Binding ToggleSubtitleCommand}"
+                        ToolTip="{Binding SubtitleStatus}"/>
+                <Button Style="{StaticResource ToolButton}" Content="队列" Command="{Binding ToggleQueueCommand}"
+                        ToolTip="显示/隐藏播放队列"/>
                 <Button Style="{StaticResource ToolButton}" Content="设置" Command="{Binding OpenSettingsCommand}"/>
             </StackPanel>
         </Border>
@@ -174,7 +179,7 @@
             </Border>
 
             <Grid Grid.Column="1" x:Name="CenterArea" Background="#050505"
-                  MouseLeftButtonDown="CenterArea_MouseLeftButtonDown">
+                  PreviewMouseLeftButtonDown="CenterArea_MouseLeftButtonDown">
                 <Grid Visibility="{Binding IsDownloadScene, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">
                         <TextBlock Text="正在准备播放组件" FontSize="17" Foreground="{StaticResource AccentBrush}"
@@ -267,7 +272,17 @@
                     </Grid>
                     <TextBlock Text="双击画面进入全屏 · 再双击或 Esc 还原"
                                Foreground="#666666" FontSize="11" HorizontalAlignment="Right"
-                               VerticalAlignment="Top" Margin="0,14,16,0"/>
+                               VerticalAlignment="Top" Margin="0,14,16,0"
+                               Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
+                    <!-- AI 字幕叠加层：逐句实时显示 -->
+                    <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            Padding="24,16" Margin="0,0,0,28"
+                            Background="#99000000"
+                            Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding SubtitleText}" TextWrapping="Wrap"
+                                   TextAlignment="Center" FontSize="20" Foreground="#FFFFFF"
+                                   HorizontalAlignment="Center"/>
+                    </Border>
                 </Grid>
 
                 <Grid Visibility="{Binding IsFullscreenScene, Converter={StaticResource BoolToVisibility}}">
@@ -276,6 +291,13 @@
                         <TextBlock Text="该媒体没有可直接播放的地址" Foreground="{StaticResource DangerBrush}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="18"/>
                     </Grid>
+                    <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                            Padding="24,16" Margin="0,0,0,40" Background="#99000000"
+                            Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="{Binding SubtitleText}" TextWrapping="Wrap"
+                                   TextAlignment="Center" FontSize="24" Foreground="#FFFFFF"
+                                   HorizontalAlignment="Center"/>
+                    </Border>
                 </Grid>
             </Grid>
 
@@ -285,39 +307,88 @@
                 <DockPanel>
                     <Border DockPanel.Dock="Top" Height="38" BorderBrush="{StaticResource BorderBrushKey}"
                             BorderThickness="0,0,0,1">
-                        <TextBlock Text="{Binding SharePathText}" Foreground="{StaticResource AccentBrush}"
-                                   Margin="12,0" VerticalAlignment="Center"/>
+                        <Grid Margin="12,0">
+                            <TextBlock Text="{Binding SharePathText}" Foreground="{StaticResource AccentBrush}"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
+                            <TextBlock Text="播放队列" Foreground="{StaticResource AccentBrush}"
+                                       VerticalAlignment="Center"
+                                       Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}"/>
+                        </Grid>
                     </Border>
                     <Grid>
-                        <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button Style="{StaticResource MediaCardButton}" Padding="0"
-                                            Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                            CommandParameter="{Binding}">
-                                        <Border Padding="12,10" BorderBrush="#333333" BorderThickness="0,0,0,1">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                            <Setter Property="Background" Value="#332820"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
-                                                           TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                        </Border>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <TextBlock Text="{Binding EmptyHintText}" Foreground="{StaticResource Text2Brush}"
-                                   FontSize="12" TextWrapping="Wrap" Margin="18,20"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Visibility="{Binding IsShareEmpty, Converter={StaticResource BoolToVisibility}}"/>
+                        <!-- 共享列表（默认） -->
+                        <Grid Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
+                            <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Style="{StaticResource MediaCardButton}" Padding="0"
+                                                Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding}">
+                                            <Border Padding="12,10" BorderBrush="#333333" BorderThickness="0,0,0,1">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                <Setter Property="Background" Value="#332820"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding EmptyHintText}" Foreground="{StaticResource Text2Brush}"
+                                       FontSize="12" TextWrapping="Wrap" Margin="18,20"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding IsShareEmpty, Converter={StaticResource BoolToVisibility}}"/>
+                        </Grid>
+
+                        <!-- 播放队列（点「队列」按钮切换） -->
+                        <Grid Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="10,8">
+                                <TextBlock Text="播放队列" Foreground="{StaticResource AccentBrush}"
+                                           VerticalAlignment="Center"/>
+                                <Button Style="{StaticResource ToolButton}" Content="清空" Margin="12,0,0,0"
+                                        Padding="6,2" Command="{Binding ClearQueueCommand}"/>
+                            </StackPanel>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Padding="10,8" BorderBrush="#333333" BorderThickness="0,0,0,1">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="4"
+                                                            Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}">
+                                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                                   TextTrimming="CharacterEllipsis" Margin="4,0"/>
+                                                    </Button>
+                                                    <Button Grid.Column="1" Style="{StaticResource AccentToolButton}"
+                                                            Content="×" Padding="6,2"
+                                                            Command="{Binding DataContext.RemoveFromQueueCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
                     </Grid>
                 </DockPanel>
             </Border>
@@ -364,10 +435,29 @@
                     <Slider x:Name="VolumeSlider" Width="72" Minimum="0" Maximum="100"
                             Value="{Binding Volume, Mode=OneWay}" VerticalAlignment="Center"
                             ValueChanged="VolumeSlider_ValueChanged"/>
-                    <Button Style="{StaticResource ChipButton}" Content="倍速" Margin="12,0,0,0" IsEnabled="False"/>
-                    <Button Style="{StaticResource AccentChipButton}" Content="AI字幕" Margin="8,0,0,0" IsEnabled="False"/>
-                    <Button Style="{StaticResource ChipButton}" Content="投屏" Margin="8,0,0,0" IsEnabled="False"/>
-                    <Button Style="{StaticResource ChipButton}" Content="队列" Margin="8,0,0,0" IsEnabled="False"/>
+                    <Button Style="{StaticResource ChipButton}" Content="倍速" Margin="12,0,0,0"
+                            Click="RateButton_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="RateMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C">
+                                <MenuItem Header="0.5×" Tag="0.5" Click="RateItem_Click"/>
+                                <MenuItem Header="0.75×" Tag="0.75" Click="RateItem_Click"/>
+                                <MenuItem Header="1.0×" Tag="1" Click="RateItem_Click"/>
+                                <MenuItem Header="1.25×" Tag="1.25" Click="RateItem_Click"/>
+                                <MenuItem Header="1.5×" Tag="1.5" Click="RateItem_Click"/>
+                                <MenuItem Header="2.0×" Tag="2" Click="RateItem_Click"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button Style="{StaticResource AccentChipButton}" Content="AI字幕" Margin="8,0,0,0"
+                            Command="{Binding ToggleSubtitleCommand}" ToolTip="{Binding SubtitleStatus}"/>
+                    <Button Style="{StaticResource ChipButton}" Content="投屏" Margin="8,0,0,0"
+                            Click="CastButton_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="CastMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button Style="{StaticResource ChipButton}" Content="队列" Margin="8,0,0,0"
+                            Command="{Binding ToggleQueueCommand}"/>
                     <Button Style="{StaticResource AccentChipButton}" Content="全屏" Margin="8,0,0,0"
                             Command="{Binding ToggleFullscreenCommand}"/>
                 </StackPanel>

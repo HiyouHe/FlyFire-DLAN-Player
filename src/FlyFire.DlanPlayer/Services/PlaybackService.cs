@@ -66,7 +66,9 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             string.IsNullOrWhiteSpace(path))
             return;
 
-        mediaPlayer.Play(new Media(libVlc, new Uri(path)));
+        ReleaseMedia(); // 先释放上一条，避免缓存与句柄堆积
+        mediaPlayer.Media = new Media(libVlc, new Uri(path));
+        mediaPlayer.Play();
         StateChanged?.Invoke();
     }
 
@@ -85,8 +87,23 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public void Stop()
     {
-        mediaPlayer?.Stop();
+        if (mediaPlayer is null)
+            return;
+        mediaPlayer.Stop();
+        ReleaseMedia();
+        TimeChanged?.Invoke(0, 0);
         StateChanged?.Invoke();
+    }
+
+    /// <summary>释放当前 Media 对象，避免停止后仍占用网络/文件句柄与缓存。</summary>
+    public void ReleaseMedia()
+    {
+        if (mediaPlayer is null)
+            return;
+        mediaPlayer.Stop();
+        var media = mediaPlayer.Media;
+        mediaPlayer.Media = null;
+        media?.Dispose();
     }
 
     public long Time
@@ -113,6 +130,16 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     }
 
     public bool IsPlaying => mediaPlayer?.IsPlaying ?? false;
+
+    public float Rate
+    {
+        get => mediaPlayer?.Rate ?? 1f;
+        set
+        {
+            if (mediaPlayer is not null && value > 0)
+                mediaPlayer.SetRate(value);
+        }
+    }
 
     public void Dispose()
     {

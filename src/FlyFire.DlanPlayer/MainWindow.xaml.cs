@@ -149,8 +149,57 @@ public partial class MainWindow : Window
 
     private void CenterArea_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2)
-            viewModel?.ToggleFullscreenCommand.Execute(null);
+        if (e.ClickCount != 2)
+            return;
+        // 双击按钮/滑块等交互控件时不触发全屏
+        if (e.OriginalSource is Button or Slider or TextBox or MenuItem)
+            return;
+        viewModel?.ToggleFullscreenCommand.Execute(null);
+    }
+
+    private void RateButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.ContextMenu is not null)
+        {
+            btn.ContextMenu.PlacementTarget = btn;
+            btn.ContextMenu.IsOpen = true;
+        }
+    }
+
+    private void RateItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item && float.TryParse(item.Tag?.ToString(), out var rate))
+            viewModel?.SetRateCommand.Execute(rate);
+    }
+
+    private void CastButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || viewModel is null)
+            return;
+
+        CastMenu.Items.Clear();
+        var targets = viewModel.Devices.Where(d => d.CanCast).ToList();
+        if (targets.Count == 0)
+        {
+            CastMenu.Items.Add(new MenuItem
+            {
+                Header = "未发现支持投屏的设备",
+                IsEnabled = false,
+                Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
+            });
+        }
+        else
+        {
+            foreach (var device in targets)
+            {
+                var item = new MenuItem { Header = $"{device.Name} ({device.IpAddress})", Tag = device };
+                item.Click += (_, _) => viewModel.CastToDeviceCommand.Execute(device);
+                CastMenu.Items.Add(item);
+            }
+        }
+
+        CastMenu.PlacementTarget = btn;
+        CastMenu.IsOpen = true;
     }
 
     private void MainWindow_KeyDown(object sender, KeyEventArgs e)

@@ -2,7 +2,7 @@
 
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
-- 版本：**0.0.4**（未经许可不得升级到 1.0.0）
+- 版本：**0.0.5**（未经许可不得升级到 1.0.0）
 - 许可证：**GPLv3**（见 `LICENSE`）
 - 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
 
@@ -13,17 +13,26 @@ Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 - 标题栏右上角（最小化按钮前）显示当前版本号，设置页与欢迎页同步；版本号统一取自程序集
 - 欢迎页 `Welcome.htm`（文案「欢迎使用飞火DLAN播放器」，无入口按钮）
 - 首次运行自动下载 **libVLC 运行时**：并发探测华为云/阿里云/VideoLAN 官方 CDN/官方源，自动选最快线路，失败切换下一源，统一 SHA256 校验；安装包不含播放内核
-- 基于 SSDP 的真实 DLAN（DLNA）设备发现，只收录提供 ContentDirectory 服务的共享设备，无演示数据
+- 基于 SSDP 的真实 DLAN（DLNA）设备发现，收录 ContentDirectory 共享设备与 AVTransport 投屏渲染器，无演示数据
 - 通过 ContentDirectory SOAP 浏览真实共享内容，支持文件夹逐级进入与返回上级
 - 选中设备 → 共享内容列表 → 点击播放的主流程
 - 本地文件打开与播放、播放/暂停/停止/上一个/下一个、进度与音量
-- 双击中间区域进入全屏，再双击或 Esc 还原
-- 设置窗口占位（保留 X01–X08 扩展入口）
+- 双击播放区进入全屏（仅在真正播放时生效，避免空画面白屏），再双击或 Esc 还原
+- **倍速播放**：0.5× / 0.75× / 1× / 1.25× / 1.5× / 2×（libVLC Rate）
+- **播放队列**：右栏「队列」切换，支持播放、移除单项、清空
+- **DLNA 投屏**：AVTransport SOAP `SetAVTransportURI` + `Play`，投屏目标从支持 AVTransport 的设备中选择
+- **AI 字幕（实时）**：Vosk 中文轻量模型首次自动下载（SHA256 校验），WASAPI 环回捕获系统音频，边播边逐句识别并显示字幕叠加层
+- **停止清理**：停止播放时释放 Media 对象、清空时间/倍速/字幕；设置页显示缓存占用并可一键清理
+- 设置窗口与关于窗口均为暗色自绘主题（TabControl/CheckBox 等控件同步适配）
 
 ## 待接入（明确的占位）
 
-- X01 投屏、X02 AI 字幕、X03 队列、X04 媒体库、X05 离线缓存等扩展功能入口已保留，功能待实现
+- X04 媒体库、X05 离线缓存等扩展功能入口已保留，功能待实现
 - 编码前技术细节见 `docs/需求文档.md` 第 9 节（DLAN 协议确认、最低系统版本、4K/HDR、AI 模型许可证、下载策略）
+
+## AI 字幕说明
+
+字幕识别使用本地 Vosk 中文模型（`vosk-model-small-cn-0.22`，约 42 MB），首次启用时从 alphacephei 官方源下载并用固定 SHA256 `3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba` 校验。识别通过 WASAPI 环回捕获系统音频输出，因此会捕获本机正在播放的声音；请在需要字幕时开启，不需要时及时关闭以节省资源。模型文件位于 `%LOCALAPPDATA%\FlyFire DLAN Player\runtime\vosk`。
 
 ## 构建与运行
 
@@ -57,7 +66,7 @@ New-NetFirewallRule -DisplayName "FlyFire - 允许访问局域网设备 (192.168
 按版本号发布运行包，不交付单一 exe。每个版本发布到独立目录 `publish/<版本号>/`，历史版本不会被覆盖：
 
 ```bash
-# 不带参数：读取 csproj 中的 <Version>（当前 0.0.4）
+# 不带参数：读取 csproj 中的 <Version>（当前 0.0.5）
 bash build/publish.sh
 
 # 指定版本号发布

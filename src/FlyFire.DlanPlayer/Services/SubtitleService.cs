@@ -1,0 +1,334 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Net.Http;
+using System.Security.Cryptography;
+using NAudio.Wave;
+using Vosk;
+
+namespace FlyFire.DlanPlayer.Services;
+
+/// <summary>
+/// 实时字幕服务：
+/// - 首次运行自动下载 Vosk 中文轻量模型（多源 + SHA256 校验 + 解压）；
+/// - WASAPI 环回捕获系统音频，重采样为 16kHz 单声道 PCM 送入 Vosk 流式识别；
+/// - partial 结果实时刷新、final 结果定格成一句，逐句显示（不做整段预识别）。
+/// </summary>
+public sealed class SubtitleService : ISubtitleService, IDisposable
+{
+    private const string ModelVersion = "vosk-model-small-cn-0.22";
+    private const string ExpectedSha256 =
+        "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba";
+    private const long MinimumModelSize = 40L * 1024 * 1024;
+    private const int TargetSampleRate = 16000;
+
+    private static readonly (string Url, string Label)[] ModelSources =
+    [
+        ("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip", "Vosk 官方（alphacephei）")
+    ];
+
+    private readonly object gate = new();
+    private Model? model;
+    private VoskRecognizer? recognizer;
+    private WasapiLoopbackCapture? capture;
+    private string currentText = string.Empty;
+    private bool disposed;
+
+    public string ModelDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "FlyFire DLAN Player", "runtime", "vosk");
+
+    public bool IsModelReady => FindModelPath() is not null;
+    public bool IsListening => capture is not null;
+    public string ModelStatus { get; private set; } = "未初始化";
+
+    public string CurrentText
+    {
+        get { lock (gate) return currentText; }
+    }
+
+    public event Action<string>? SubtitleChanged;
+
+    public async Task<bool> EnsureModelAsync(
+        IProgress<int>? progress = null,
+        IProgress<string>? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        var modelPath = FindModelPath();
+        if (modelPath is not null)
+        {
+            ModelStatus = $"模型就绪：{ModelVersion}";
+            return true;
+        }
+
+        status?.Report("正在下载 AI 字幕中文模型…");
+        Directory.CreateDirectory(ModelDirectory);
+        Exception? lastError = null;
+
+        foreach (var source in ModelSources)
+        {
+            status?.Report($"正在从 {source.Label} 下载字幕模型…");
+            var tempZip = Path.Combine(
+                Path.GetTempPath(), $"flyfire-vosk-{Guid.NewGuid():N}.zip");
+            try
+            {
+                using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+                using var response = await client.GetAsync(
+                    source.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                response.EnsureSuccessStatusCode();
+
+                var total = response.Content.Headers.ContentLength ?? 0;
+                if (total > 0 && total < MinimumModelSize)
+                    throw new InvalidDataException($"模型文件大小异常（{total / 1024 / 1024} MB）。");
+
+                await using (var download = await response.Content.ReadAsStreamAsync(cancellationToken))
+                await using (var target = File.Create(tempZip))
+                {
+                    var buffer = new byte[81920];
+                    long readTotal = 0;
+                    int read;
+                    while ((read = await download.ReadAsync(buffer, cancellationToken)) > 0)
+                    {
+                        await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                        readTotal += read;
+                        if (total > 0)
+                            progress?.Report((int)Math.Min(100, readTotal * 100 / total));
+                    }
+                }
+
+                status?.Report("字幕模型下载完成，正在校验…");
+                await VerifyAsync(tempZip, cancellationToken);
+
+                status?.Report("字幕模型校验通过，正在解压…");
+                ZipFile.ExtractToDirectory(tempZip, ModelDirectory, overwriteFiles: true);
+                File.Delete(tempZip);
+
+                modelPath = FindModelPath();
+                if (modelPath is null)
+                    throw new InvalidDataException("解压完成但未找到 Vosk 模型目录。");
+
+                ModelStatus = $"模型就绪：{ModelVersion}";
+                status?.Report("字幕模型已就绪");
+                return true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                TryDelete(tempZip);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                TryDelete(tempZip);
+                status?.Report($"{source.Label} 下载失败，正在切换下一个源…");
+            }
+        }
+
+        ModelStatus = $"字幕模型不可用：{lastError?.Message ?? "所有源均失败"}";
+        status?.Report(ModelStatus);
+        return false;
+    }
+
+    public async Task<bool> StartAsync(
+        IProgress<string>? status = null, CancellationToken cancellationToken = default)
+    {
+        if (IsListening)
+            return true;
+
+        var modelPath = FindModelPath();
+        if (modelPath is null)
+        {
+            ModelStatus = "字幕模型未就绪，请先下载模型";
+            status?.Report(ModelStatus);
+            return false;
+        }
+
+        try
+        {
+            model ??= new Model(modelPath);
+            recognizer = new VoskRecognizer(model, TargetSampleRate);
+            recognizer.SetWords(false);
+
+            var cap = new WasapiLoopbackCapture();
+            cap.DataAvailable += OnDataAvailable;
+            cap.StartRecording();
+            capture = cap;
+
+            ModelStatus = "字幕识别中（系统音频）";
+            status?.Report(ModelStatus);
+            UpdateText(string.Empty);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ModelStatus = $"启动字幕失败：{ex.Message}";
+            status?.Report(ModelStatus);
+            return false;
+        }
+    }
+
+    public void Stop()
+    {
+        var cap = capture;
+        capture = null;
+        if (cap is not null)
+        {
+            cap.DataAvailable -= OnDataAvailable;
+            try
+            {
+                cap.StopRecording();
+            }
+            catch
+            {
+                // 设备已断开时忽略
+            }
+            cap.Dispose();
+        }
+
+        recognizer?.Dispose();
+        recognizer = null;
+        ModelStatus = "字幕已停止";
+        UpdateText(string.Empty);
+    }
+
+    private void OnDataAvailable(object? sender, WaveInEventArgs e)
+    {
+        var rec = recognizer;
+        if (rec is null || e.BytesRecorded <= 0)
+            return;
+
+        var pcm = ResampleTo16kMono(e.Buffer, e.BytesRecorded, capture?.WaveFormat);
+        if (pcm.Length == 0)
+            return;
+
+        // Vosk 的 AcceptWaveForm 要求按帧送入；partial 结果实时刷新，最终文本逐句定格
+        if (rec.AcceptWaveform(pcm, pcm.Length))
+        {
+            var result = rec.Result();
+            var text = ExtractText(result);
+            if (!string.IsNullOrWhiteSpace(text))
+                UpdateText(text);
+        }
+        else
+        {
+            var partial = ExtractText(rec.PartialResult());
+            if (!string.IsNullOrWhiteSpace(partial))
+                UpdateText(partial + " …");
+        }
+    }
+
+    /// <summary>把任意采样率/位深/声道的交织 PCM 线性重采样为 16kHz 单声道 16bit PCM。</summary>
+    private static byte[] ResampleTo16kMono(byte[] buffer, int bytesRecorded, WaveFormat? format)
+    {
+        if (format is null || bytesRecorded <= 0)
+            return [];
+
+        var channels = Math.Max(1, format.Channels);
+        var sourceRate = format.SampleRate;
+        var bytesPerSample = Math.Max(1, format.BitsPerSample / 8);
+
+        // 仅支持常见的 16bit PCM 与 32bit IEEE float
+        bool isFloat = format.Encoding == WaveFormatEncoding.IeeeFloat;
+        if (format.BitsPerSample != 16 && format.BitsPerSample != 32)
+            return [];
+
+        var frameCount = bytesRecorded / (bytesPerSample * channels);
+        if (frameCount <= 0)
+            return [];
+
+        var step = (double)sourceRate / TargetSampleRate;
+        var sampleCount = (int)Math.Floor(frameCount / step);
+        if (sampleCount <= 0)
+            return [];
+
+        var result = new byte[sampleCount * 2];
+        for (int i = 0; i < sampleCount; i++)
+        {
+            var sourceFrame = (int)Math.Floor(i * step);
+            double acc = 0;
+            for (int ch = 0; ch < channels; ch++)
+            {
+                var offset = (sourceFrame * channels + ch) * bytesPerSample;
+                if (offset + bytesPerSample > bytesRecorded)
+                    break;
+                acc += isFloat
+                    ? BitConverter.ToSingle(buffer, offset)
+                    : BitConverter.ToInt16(buffer, offset) / 32768.0;
+            }
+            var mono = acc / channels;
+            mono = Math.Clamp(mono, -1.0, 1.0);
+            var pcm16 = (short)(mono * short.MaxValue);
+            BitConverter.GetBytes(pcm16).CopyTo(result, i * 2);
+        }
+        return result;
+    }
+
+    private static string ExtractText(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return string.Empty;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("text", out var text))
+                return text.GetString()?.Trim() ?? string.Empty;
+        }
+        catch
+        {
+            // 忽略非法 JSON
+        }
+        return string.Empty;
+    }
+
+    private void UpdateText(string text)
+    {
+        lock (gate)
+        {
+            if (currentText == text)
+                return;
+            currentText = text;
+        }
+        SubtitleChanged?.Invoke(text);
+    }
+
+    private string? FindModelPath()
+    {
+        var candidate = Path.Combine(ModelDirectory, ModelVersion);
+        return Directory.Exists(candidate) &&
+               Directory.EnumerateFiles(candidate, "*", SearchOption.AllDirectories).Any()
+            ? candidate
+            : null;
+    }
+
+    private static async Task VerifyAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA256.HashDataAsync(stream, cancellationToken);
+        var actual = Convert.ToHexString(hash).ToLowerInvariant();
+        if (!string.Equals(actual, ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"字幕模型校验失败：期望 {ExpectedSha256}，实际 {actual}");
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // 忽略
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+        Stop();
+        model?.Dispose();
+        model = null;
+        disposed = true;
+    }
+}
