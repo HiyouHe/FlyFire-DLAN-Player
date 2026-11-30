@@ -24,37 +24,45 @@ public partial class MainWindow : Window
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
 
-    // VideoView 的 HwndHost 是原生子窗口，会吞掉 WPF 的鼠标事件；
-    // 需要子类化该子窗口才能收到双击视频画面的消息。
-    private const int GWLP_WNDPROC = -4;
-    private const uint WM_LBUTTONDOWN = 0x0201;
-    private const uint WM_LBUTTONDBLCLK = 0x0203;
+    // VideoView 的 HwndHost 是原生子窗口且带 WS_EX_TRANSPARENT，WPF 与父窗口都可能收不到双击。
+    // 改用系统级低级鼠标钩子：无论鼠标消息投递给哪个 HWND，都能在画面区域识别双击。
+    private const int WH_MOUSE_LL = 14;
+    private const int WM_LBUTTONDBLCLK = 0x0203;
 
-    private delegate IntPtr VideoWndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
-    private VideoWndProcDelegate? videoWndProc;
-    private IntPtr hookedVideoHandle = IntPtr.Zero;
-    private IntPtr previousVideoProcPtr = IntPtr.Zero;
+    private LowLevelMouseProc? mouseHookProc;
+    private IntPtr mouseHookHandle = IntPtr.Zero;
+    private IntPtr mainWindowHandle = IntPtr.Zero;
     private DateTime lastVideoDoubleClick = DateTime.MinValue;
-    private DateTime lastVideoClick = DateTime.MinValue;
-    private int lastVideoClickX;
-    private int lastVideoClickY;
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseHookPoint { public int X; public int Y; }
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
-    private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSLLHOOKSTRUCT
+    {
+        public MouseHookPoint Pt;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public IntPtr ExtraInfo;
+    }
 
-    [DllImport("user32.dll", EntryPoint = "CallWindowProcW")]
-    private static extern IntPtr CallWindowProc(IntPtr prev, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
 
-    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")]
-    private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
 
-    private static IntPtr SetWindowProc(IntPtr hWnd, IntPtr newProc) => IntPtr.Size == 8
-        ? SetWindowLongPtr(hWnd, GWLP_WNDPROC, newProc)
-        : new IntPtr(SetWindowLong(hWnd, GWLP_WNDPROC, newProc.ToInt32()));
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point { public int X; public int Y; }
@@ -93,33 +101,48 @@ public partial class MainWindow : Window
 
         Loaded += MainWindow_Loaded;
         DataContextChanged += MainWindow_DataContextChanged;
+        Closed += MainWindow_Closed;
+
+        // 全局鼠标钩子不依赖 HwndHost 的句柄创建时机，双击视频最可靠
+        mouseHookProc = MouseHookCallback;
+        mouseHookHandle = SetWindowsHookEx(WH_MOUSE_LL, mouseHookProc, GetModuleHandle(null), 0);
     }
 
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
     {
+        mainWindowHandle = new WindowInteropHelper(this).Handle;
         if (PresentationSource.FromVisual(this) is HwndSource source)
             source.AddHook(WndProc);
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private void MainWindow_Closed(object? sender, EventArgs e)
     {
-        // 兜底：WS_EX_TRANSPARENT 的 HwndHost 可能把鼠标消息交给父窗口，
-        // 此时在主窗口按坐标判定双击是否落在播放区。
-        if (msg == WM_LBUTTONDBLCLK && viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
+        if (mouseHookHandle != IntPtr.Zero)
         {
-            var bits = lParam.ToInt64();
-            var point = new System.Windows.Point(
-                unchecked((short)(bits & 0xFFFF)), unchecked((short)((bits >> 16) & 0xFFFF)));
+            UnhookWindowsHookEx(mouseHookHandle);
+            mouseHookHandle = IntPtr.Zero;
+        }
+    }
+
+    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDBLCLK &&
+            viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen &&
+            mainWindowHandle != IntPtr.Zero && GetForegroundWindow() == mainWindowHandle)
+        {
+            var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
             var center = CenterArea.TransformToAncestor(this)
                 .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
-            if (center.Contains(point))
-            {
+            if (center.Contains(local))
                 ToggleFromVideoDoubleClick();
-                handled = true;
-                return IntPtr.Zero;
-            }
         }
 
+        return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
         // 普通最大化限制在工作区避开任务栏；真全屏时不限制，让画面覆盖任务栏。
         if (msg == WM_GETMINMAXINFO && !isTrueFullscreen)
         {
@@ -199,73 +222,9 @@ public partial class MainWindow : Window
         var target = shouldShowVideo ? mediaPlayer : null;
         if (VideoView.MediaPlayer != target)
             VideoView.MediaPlayer = target;
-
-        if (shouldShowVideo && mediaPlayer is not null)
-            HookVideoViewDoubleClick();
     }
 
-    /// <summary>子类化 VideoView 的原生子窗口，捕获双击画面以切换全屏。</summary>
-    private void HookVideoViewDoubleClick()
-    {
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
-        {
-            IntPtr hwnd;
-            try
-            {
-                var host = VideoView.Template?.FindName("PART_PlayerHost", VideoView) as HwndHost;
-                hwnd = host?.Handle ?? IntPtr.Zero;
-            }
-            catch
-            {
-                return; // HwndHost 尚未创建
-            }
-
-            if (hwnd == IntPtr.Zero || hwnd == hookedVideoHandle)
-                return;
-
-            if (hookedVideoHandle != IntPtr.Zero && previousVideoProcPtr != IntPtr.Zero)
-                SetWindowProc(hookedVideoHandle, previousVideoProcPtr);
-
-            hookedVideoHandle = hwnd;
-            videoWndProc = VideoHwndProc; // 保持委托存活，避免被 GC 回收后回调崩溃
-            previousVideoProcPtr = SetWindowProc(hwnd, Marshal.GetFunctionPointerForDelegate(videoWndProc));
-        });
-    }
-
-    private IntPtr VideoHwndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        // "static" 子窗口不一定带 CS_DBLCLKS，未必产生 DBLCLK 消息：
-        // 自己按双击时间/距离阈值判定，保证双击画面一定能触发全屏。
-        if (msg == WM_LBUTTONDOWN)
-        {
-            var bits = lParam.ToInt64();
-            var x = unchecked((short)(bits & 0xFFFF));
-            var y = unchecked((short)((bits >> 16) & 0xFFFF));
-            var now = DateTime.UtcNow;
-            if ((now - lastVideoClick).TotalMilliseconds <= 400 &&
-                Math.Abs(x - lastVideoClickX) <= 6 && Math.Abs(y - lastVideoClickY) <= 6)
-            {
-                lastVideoClick = DateTime.MinValue;
-                ToggleFromVideoDoubleClick();
-                return IntPtr.Zero;
-            }
-            lastVideoClick = now;
-            lastVideoClickX = x;
-            lastVideoClickY = y;
-        }
-
-        if (msg == WM_LBUTTONDBLCLK)
-        {
-            ToggleFromVideoDoubleClick();
-            return IntPtr.Zero;
-        }
-
-        return previousVideoProcPtr == IntPtr.Zero
-            ? DefWindowProc(hWnd, msg, wParam, lParam)
-            : CallWindowProc(previousVideoProcPtr, hWnd, msg, wParam, lParam);
-    }
-
-    /// <summary>原生视频窗口和主窗口都可能收到双击，用时间窗去重避免切换两次。</summary>
+    /// <summary>鼠标钩子与 WPF 事件可能同时命中，用时间窗去重避免切换两次。</summary>
     private void ToggleFromVideoDoubleClick()
     {
         var now = DateTime.UtcNow;
