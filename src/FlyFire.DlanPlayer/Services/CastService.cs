@@ -111,16 +111,21 @@ public sealed class CastService : ICastService
         var serviceType = GetServiceType(device);
 
         // 1) 停止当前播放
+        var stopSent = false;
         try
         {
             await SendAsync(controlUrl, serviceType, "Stop", [("InstanceID", "0")], cancellationToken);
+            stopSent = true;
         }
         catch (Exception ex)
         {
             CastLog.Write($"清空接收端 Stop 失败（继续）：{ex.Message}");
         }
 
-        // 2) 清空播放队列（部分设备不支持此动作）
+        // 2) 读回验证：部分设备对 Stop 回 200 OK 却仍在播（假 OK），必须看真实状态
+        await VerifyStoppedAsync(device, controlUrl, serviceType, stopSent, "Stop 后", cancellationToken);
+
+        // 3) 清空播放队列（部分设备不支持此动作）
         try
         {
             await SendAsync(controlUrl, serviceType, "ClearQueue", [("InstanceID", "0")], cancellationToken);
@@ -131,7 +136,7 @@ public sealed class CastService : ICastService
             CastLog.Write($"清空接收端 ClearQueue 不支持/失败（继续）：{ex.Message}");
         }
 
-        // 3) 用空 URI + 空元数据覆盖，让接收端彻底清掉当前媒体信息与画面
+        // 4) 用空 URI + 空元数据覆盖，让接收端彻底清掉当前媒体信息与画面
         try
         {
             await SendAsync(controlUrl, serviceType, "SetAVTransportURI",
@@ -145,6 +150,58 @@ public sealed class CastService : ICastService
         catch (Exception ex)
         {
             CastLog.Write($"清空接收端 SetAVTransportURI(空) 不支持/失败（继续）：{ex.Message}");
+        }
+
+        // 5) 再次读回：部分设备收到空 URI 反而恢复原 URI 播放，发现就补一次 Stop
+        await VerifyStoppedAsync(device, controlUrl, serviceType, true, "空 URI 后", cancellationToken);
+    }
+
+    /// <summary>
+    /// 读回 GetTransportInfo 验证接收端是否真的停下；不支持读取或状态非 PLAYING 时不补发。
+    /// 只在明确读到 PLAYING 时补发一次 Stop，避免对设备反复发指令。
+    /// </summary>
+    private async Task VerifyStoppedAsync(
+        DlanDevice device, string controlUrl, string serviceType, bool stopSent, string phase,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            // 给设备一点时间处理上一条 SOAP，立即读回可能还是旧状态
+            await Task.Delay(300, cancellationToken);
+            var state = await GetTransportStateAsync(device, cancellationToken);
+            CastLog.Write($"{phase}读回 TransportState={state ?? "不支持"}");
+            if (!stopSent || !IsPlayingState(state))
+                return;
+
+            CastLog.Write($"{phase}接收端仍 PLAYING，补发一次 Stop");
+            await SendAsync(controlUrl, serviceType, "Stop", [("InstanceID", "0")], cancellationToken);
+            await Task.Delay(300, cancellationToken);
+            var after = await GetTransportStateAsync(device, cancellationToken);
+            CastLog.Write($"{phase}补发 Stop 后读回 TransportState={after ?? "不支持"}");
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"{phase}读回验证失败（继续）：{ex.Message}");
+        }
+    }
+
+    private static bool IsPlayingState(string? state) =>
+        string.Equals(state?.Trim(), "PLAYING", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>读取 AVTransport 传输状态；设备不支持或解析失败返回 null。</summary>
+    public async Task<string?> GetTransportStateAsync(
+        DlanDevice device, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var body = await SendAsync(device.AvTransportControlUrl, GetServiceType(device),
+                "GetTransportInfo", [("InstanceID", "0")], cancellationToken);
+            var state = ExtractTag(body, "CurrentTransportState");
+            return string.IsNullOrWhiteSpace(state) ? null : state.Trim();
+        }
+        catch
+        {
+            return null;
         }
     }
 

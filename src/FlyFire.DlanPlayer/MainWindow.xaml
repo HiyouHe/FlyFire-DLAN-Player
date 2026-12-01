@@ -71,7 +71,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="地址" VerticalAlignment="Center" Margin="0,0,8,0"
                            Foreground="{StaticResource Text2Brush}"/>
-                <TextBox x:Name="AddressBox" Grid.Column="1" Height="28"
+                <TextBox x:Name="AddressBox" Grid.Column="1" Height="30"
                          Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
                          KeyDown="AddressBox_KeyDown"
                          ToolTip="输入视频直链（支持 m3u8/mp4）或网页地址，回车播放"/>
@@ -116,7 +116,9 @@
                 <Border Width="1" Height="18" Background="{StaticResource BorderBrushKey}" Margin="4,0"/>
                 <Button Style="{StaticResource ToolButton}" Content="刷新设备"
                         Command="{Binding RefreshDevicesCommand}"/>
-                <Button Style="{StaticResource ToolButton}" Content="投屏" Click="CastButton_Click" ToolTip="投屏到支持 AVTransport 的设备"/>
+                <Button Style="{StaticResource ToolButton}" Content="{Binding CastButtonText}"
+                        Click="CastButton_Click" ToolTip="{Binding CastButtonToolTip}"
+                        IsEnabled="{Binding CanCast}"/>
                 <Button Style="{StaticResource ToolButton}" Content="AI 字幕" Command="{Binding ToggleSubtitleCommand}"
                         ToolTip="{Binding SubtitleStatus}"/>
                 <Button Style="{StaticResource ToolButton}" Content="队列" Command="{Binding ToggleQueueCommand}"

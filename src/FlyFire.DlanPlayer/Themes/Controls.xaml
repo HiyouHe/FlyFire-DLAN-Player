@@ -428,7 +428,8 @@
         <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
         <Setter Property="BorderBrush" Value="{StaticResource BorderBrushKey}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Padding" Value="8,5"/>
+        <!-- 上下 Padding 不能过大：13px 中文行高约 19px，若 30-10-2=18px 会裁掉文字上下缘 -->
+        <Setter Property="Padding" Value="8,2"/>
         <Setter Property="Height" Value="30"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="CaretBrush" Value="{StaticResource AccentBrush}"/>
@@ -440,7 +441,8 @@
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="4" SnapsToDevicePixels="True">
-                        <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"
+                        <!-- 垂直拉伸而非居中：避免 PART_ContentHost 按内容高度测量时再次裁切字形 -->
+                        <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Stretch"
                                       Margin="{TemplateBinding Padding}"
                                       Foreground="{TemplateBinding Foreground}"/>
                     </Border>

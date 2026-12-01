@@ -29,4 +29,10 @@ public interface ICastService
 
     /// <summary>读取渲染端当前播放位置（秒）；设备不支持或解析失败时返回 null。</summary>
     Task<long?> GetPositionSecondsAsync(DlanDevice device, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 读取渲染端传输状态（GetTransportInfo / CurrentTransportState，如 PLAYING/STOPPED/PAUSED）。
+    /// 用于停止投屏后读回验证，设备不支持或解析失败时返回 null。
+    /// </summary>
+    Task<string?> GetTransportStateAsync(DlanDevice device, CancellationToken cancellationToken = default);
 }
