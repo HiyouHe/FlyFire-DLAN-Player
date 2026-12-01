@@ -8,9 +8,9 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>FlyFireDlanPlayer</AssemblyName>
     <RootNamespace>FlyFire.DlanPlayer</RootNamespace>
-    <Version>0.0.17</Version>
-    <AssemblyVersion>0.0.17.0</AssemblyVersion>
-    <FileVersion>0.0.17.0</FileVersion>
+    <Version>0.0.18</Version>
+    <AssemblyVersion>0.0.18.0</AssemblyVersion>
+    <FileVersion>0.0.18.0</FileVersion>
     <Product>FlyFire DLAN Player</Product>
     <Company>FlyFire</Company>
     <Description>Windows 桌面端局域网共享浏览与本地播放双模播放器</Description>
