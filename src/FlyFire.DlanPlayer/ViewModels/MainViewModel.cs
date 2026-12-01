@@ -196,8 +196,6 @@ public sealed partial class MainViewModel : ObservableObject
         OpenAboutCommand = new RelayCommand(() => AboutRequested?.Invoke());
         SetRateCommand = new RelayCommand<float>(SetRate);
         ToggleSubtitleCommand = new AsyncRelayCommand(ToggleSubtitleAsync, () => !IsBusy);
-        RemoveFromQueueCommand = new RelayCommand<MediaItem>(RemoveFromQueue);
-        ClearQueueCommand = new RelayCommand(ClearQueue);
         ToggleQueueCommand = new RelayCommand(() => IsQueuePanelOpen = !IsQueuePanelOpen);
         CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync, _ => CanCast);
         StopCastCommand = new RelayCommand(() => StopCast());
@@ -494,8 +492,6 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand OpenAboutCommand { get; }
     public IRelayCommand<float> SetRateCommand { get; }
     public IAsyncRelayCommand ToggleSubtitleCommand { get; }
-    public IRelayCommand<MediaItem> RemoveFromQueueCommand { get; }
-    public IRelayCommand ClearQueueCommand { get; }
     public IRelayCommand ToggleQueueCommand { get; }
     public IAsyncRelayCommand<DlanDevice> CastToDeviceCommand { get; }
     public IRelayCommand StopCastCommand { get; }
@@ -1175,23 +1171,6 @@ public sealed partial class MainViewModel : ObservableObject
         {
             IsBusy = false;
         }
-    }
-
-    private void RemoveFromQueue(MediaItem? item)
-    {
-        if (item is null || item.IsPlaying)
-            return;
-        MediaItems.Remove(item);
-        IsShareEmpty = MediaItems.Count == 0;
-        StatusText = $"已从播放列表移除：{item.Name}";
-    }
-
-    private void ClearQueue()
-    {
-        foreach (var item in MediaItems.Where(i => !i.IsPlaying).ToList())
-            MediaItems.Remove(item);
-        IsShareEmpty = MediaItems.Count == 0;
-        StatusText = "播放列表已清空";
     }
 
     /// <summary>点投屏按钮时快速发现可投屏设备：短窗口 SSDP，合并进设备列表后返回可投屏集合。</summary>

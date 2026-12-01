@@ -1,5 +1,7 @@
 ﻿using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using FlyFire.DlanPlayer.Services;
 using FlyFire.DlanPlayer.ViewModels;
@@ -61,6 +63,53 @@ public partial class App : Application
 
         MainWindow = new MainWindow { DataContext = main };
         MainWindow.Show();
+        MainWindow.Activate();
+
+        // Windows 前台锁定会拒绝后台进程抢前台：从资源管理器双击 exe 时，光靠 Show()
+        // 窗口会显示在 Explorer 后面。用 Win32 激活兜底 + 短暂置顶 300ms，之后恢复普通 Z 序。
+        BringToFront(MainWindow);
+        MainWindow.Topmost = true;
+        var activateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        activateTimer.Tick += (_, _) =>
+        {
+            activateTimer.Stop();
+            // 若这 300ms 内已进入真全屏，置顶由全屏逻辑接管，不要在这里错误恢复
+            if (!main.IsFullscreen)
+                MainWindow.Topmost = false;
+            MainWindow.Activate();
+        };
+        activateTimer.Start();
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    /// <summary>附加到前台线程输入队列后激活窗口，绕过 Windows 前台锁定。</summary>
+    private static void BringToFront(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        ShowWindow(handle, 5); // SW_SHOW
+        var foreground = GetForegroundWindow();
+        var ownThread = GetWindowThreadProcessId(handle, IntPtr.Zero);
+        var foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, IntPtr.Zero);
+        var attach = foregroundThread != 0 && foregroundThread != ownThread;
+
+        if (attach)
+            AttachThreadInput(ownThread, foregroundThread, true);
+        try
+        {
+            SetForegroundWindow(handle);
+            BringWindowToTop(handle);
+        }
+        finally
+        {
+            if (attach)
+                AttachThreadInput(ownThread, foregroundThread, false);
+        }
     }
 
     private static void WriteCrashLog(string text)
