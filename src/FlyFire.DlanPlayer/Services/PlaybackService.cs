@@ -212,6 +212,44 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public bool IsPlaying => mediaPlayer?.IsPlaying ?? false;
 
+    /// <summary>静音状态：投屏跟播时本地保持播放但静音，用户可手动恢复。</summary>
+    public bool IsMuted
+    {
+        get => mediaPlayer?.Mute ?? false;
+        set
+        {
+            if (mediaPlayer is not null)
+                mediaPlayer.Mute = value;
+        }
+    }
+
+    /// <summary>用 libVLC 解析本地文件，取视频轨宽高与时长（同步，最多等 3 秒）。</summary>
+    public (bool HasVideo, int Width, int Height, long DurationSeconds) ProbeMedia(string path)
+    {
+        if (libVlc is null || string.IsNullOrWhiteSpace(path))
+            return (false, 0, 0, 0);
+
+        try
+        {
+            using var media = new Media(libVlc, new Uri(path));
+            media.Parse(MediaParseOptions.ParseLocal, 3000);
+            var duration = media.Duration > 0 ? media.Duration / 1000 : 0;
+            foreach (var track in media.Tracks)
+            {
+                if (track.TrackType != TrackType.Video)
+                    continue;
+                var width = (int)track.Data.Video.Width;
+                var height = (int)track.Data.Video.Height;
+                return (width > 0 && height > 0, width, height, duration);
+            }
+            return (false, 0, 0, duration);
+        }
+        catch
+        {
+            return (false, 0, 0, 0);
+        }
+    }
+
     public string? CurrentAudioDeviceId => mediaPlayer?.OutputDevice;
 
     public IReadOnlyList<AudioDeviceOption> GetAudioDevices()

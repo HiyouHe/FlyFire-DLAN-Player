@@ -84,7 +84,11 @@ public sealed class ShareBrowseService : IShareBrowseService
                 .Select(res => new
                 {
                     Url = res.Value.Trim(),
-                    Protocol = (string?)res.Attribute("protocolInfo") ?? string.Empty
+                    Protocol = (string?)res.Attribute("protocolInfo") ?? string.Empty,
+                    Size = ParseLong((string?)res.Attribute("size")),
+                    Duration = ParseDuration((string?)res.Attribute("duration")),
+                    Width = ParseInt((string?)res.Attribute("width")),
+                    Height = ParseInt((string?)res.Attribute("height"))
                 })
                 .FirstOrDefault(res => !string.IsNullOrWhiteSpace(res.Url) &&
                     (res.Protocol.StartsWith("http-get:", StringComparison.OrdinalIgnoreCase) ||
@@ -104,7 +108,13 @@ public sealed class ShareBrowseService : IShareBrowseService
                 ObjectId = (string?)element.Attribute("id") ?? string.Empty,
                 ParentId = (string?)element.Attribute("parentID") ?? string.Empty,
                 DeviceUsn = device.Usn,
-                IsContainer = isContainer
+                IsContainer = isContainer,
+                ProtocolInfo = resource?.Protocol ?? string.Empty,
+                MimeType = MimeFromProtocol(resource?.Protocol ?? string.Empty),
+                SizeBytes = resource?.Size ?? 0,
+                DurationSeconds = resource?.Duration ?? 0,
+                Width = resource?.Width ?? 0,
+                Height = resource?.Height ?? 0
             });
         }
 
@@ -118,6 +128,28 @@ public sealed class ShareBrowseService : IShareBrowseService
         classType.StartsWith("object.item.audioItem", StringComparison.OrdinalIgnoreCase) ||
         classType.StartsWith("object.item.imageItem", StringComparison.OrdinalIgnoreCase) ||
         classType.StartsWith("object.item.", StringComparison.OrdinalIgnoreCase);
+
+    private static long ParseLong(string? value) =>
+        long.TryParse(value, out var result) ? result : 0;
+
+    private static int ParseInt(string? value) =>
+        int.TryParse(value, out var result) ? result : 0;
+
+    private static long ParseDuration(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return 0;
+        // DIDL duration 形如 HH:MM:SS（部分设备小时位不补零）
+        if (TimeSpan.TryParse(value, out var span))
+            return (long)span.TotalSeconds;
+        return long.TryParse(value, out var seconds) ? seconds : 0;
+    }
+
+    private static string MimeFromProtocol(string protocol)
+    {
+        var parts = protocol.Split(':');
+        return parts.Length > 2 ? parts[2] : string.Empty;
+    }
 
     private static string BuildMeta(bool isContainer, string classType, string protocol)
     {

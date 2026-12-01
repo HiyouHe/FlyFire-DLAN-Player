@@ -464,6 +464,12 @@
                             <ContextMenu x:Name="CastMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
                         </Button.ContextMenu>
                     </Button>
+                    <!-- 投屏时本地自动静音；此按钮仅在跟播期间显示，点一下恢复本地声音 -->
+                    <Button Style="{StaticResource AccentChipButton}" Margin="8,0,0,0"
+                            Content="{Binding LocalSoundButtonText}"
+                            Command="{Binding ToggleLocalMuteCommand}"
+                            Visibility="{Binding IsCasting, Converter={StaticResource BoolToVisibility}}"
+                            ToolTip="投屏跟播时本地静音，点此恢复声音"/>
                     <Button Style="{StaticResource ChipButton}" Content="队列" Margin="8,0,0,0"
                             Command="{Binding ToggleQueueCommand}"/>
                     <Button Style="{StaticResource AccentChipButton}" Content="全屏" Margin="8,0,0,0"
@@ -477,6 +483,8 @@
                 Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
                 <TextBlock Text="{Binding StatusText}" Margin="0,0,24,0"/>
+                <TextBlock Text="{Binding CastStatusText}" Margin="0,0,24,0"
+                           Foreground="{StaticResource AccentBrush}"/>
                 <TextBlock Text="{Binding DecodeInfoText}" Margin="0,0,24,0"/>
                 <TextBlock Text="AI 字幕：未启用" Margin="0,0,24,0"/>
                 <TextBlock Text="播放内核：libVLC 运行时"/>

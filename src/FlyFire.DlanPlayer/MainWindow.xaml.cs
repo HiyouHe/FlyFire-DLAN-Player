@@ -451,6 +451,12 @@ public partial class MainWindow : Window
 
         // 先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
         CastMenu.Items.Clear();
+        if (viewModel.IsCasting)
+        {
+            var stopItem = new MenuItem { Header = "停止投屏（恢复本地声音）" };
+            stopItem.Click += (_, _) => viewModel.StopCastCommand.Execute(null);
+            CastMenu.Items.Add(stopItem);
+        }
         CastMenu.Items.Add(new MenuItem
         {
             Header = "正在发现可投屏设备…",

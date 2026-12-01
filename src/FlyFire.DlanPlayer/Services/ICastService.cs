@@ -5,8 +5,19 @@ namespace FlyFire.DlanPlayer.Services;
 /// <summary>DLNA AVTransport 投屏（把媒体 URL 推送到渲染设备播放）。</summary>
 public interface ICastService
 {
-    /// <summary>把指定媒体投屏到目标设备。</summary>
-    /// <param name="device">支持 AVTransport 的渲染设备</param>
-    /// <param name="media">要投屏的媒体（需有可访问的网络地址）</param>
-    Task CastAsync(DlanDevice device, MediaItem media, CancellationToken cancellationToken = default);
+    /// <summary>把媒体投屏到设备，并可选把起点对齐到本地当前进度（秒）。</summary>
+    Task CastAsync(DlanDevice device, MediaItem media, long startSeconds = 0,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>按相对时间跳转（持续跟播纠偏）。</summary>
+    Task SeekAsync(DlanDevice device, long seconds, CancellationToken cancellationToken = default);
+
+    /// <summary>暂停渲染端。</summary>
+    Task PauseAsync(DlanDevice device, CancellationToken cancellationToken = default);
+
+    /// <summary>继续播放渲染端。</summary>
+    Task PlayAsync(DlanDevice device, CancellationToken cancellationToken = default);
+
+    /// <summary>停止渲染端播放。</summary>
+    Task StopAsync(DlanDevice device, CancellationToken cancellationToken = default);
 }

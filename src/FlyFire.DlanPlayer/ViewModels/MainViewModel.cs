@@ -24,6 +24,16 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
+    // 投屏跟播状态
+    private CancellationTokenSource? castFollowCts;
+    private DlanDevice? castingDevice;
+    private string? castingSharedUrl;
+    private bool previousMuteBeforeCast;
+    private long lastCastPosition = -1;
+    private bool lastCastPlaying = true;
+    private DateTime lastCastSeekAt = DateTime.MinValue;
+    private int castFailureCount;
+
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
     private string downloadSourceLabel = string.Empty;
@@ -104,6 +114,8 @@ public sealed partial class MainViewModel : ObservableObject
         PlayPauseCommand = new RelayCommand(() => playbackService.PlayPause());
         StopCommand = new RelayCommand(() =>
         {
+            if (IsCasting)
+                StopCast();
             playbackService.Stop();
             if (IsSubtitleOn)
             {
@@ -131,6 +143,8 @@ public sealed partial class MainViewModel : ObservableObject
         ClearQueueCommand = new RelayCommand(ClearQueue);
         ToggleQueueCommand = new RelayCommand(() => IsQueuePanelOpen = !IsQueuePanelOpen);
         CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync);
+        StopCastCommand = new RelayCommand(() => StopCast());
+        ToggleLocalMuteCommand = new RelayCommand(ToggleLocalMute);
         ClearCacheCommand = new RelayCommand(ClearCache);
         RefreshCacheSizeCommand = new RelayCommand(RefreshCacheSize);
         ApplyDecodeSettingsCommand = new RelayCommand(ApplyDecodeSettings);
@@ -180,6 +194,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string cacheSizeText = "0 MB";
     [ObservableProperty] private bool isQueuePanelOpen;
     [ObservableProperty] private string castStatusText = string.Empty;
+    [ObservableProperty] private bool isCasting;
+    [ObservableProperty] private bool isLocalMuted;
 
     // 解码设置
     public IReadOnlyList<string> DecodeModes { get; } = ["auto", "d3d11va", "dxva2", "none"];
@@ -191,6 +207,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string decodeInfoText = "解码：自动";
 
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
+    partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
 
     public string VersionText => AppVersion.Display;
     public IPlaybackService PlaybackService => playbackService;
@@ -201,6 +218,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     // 无内容时给一个非零最小值，避免 Slider.Maximum=0 时滑块跑到右端；有内容时用真实时长
     public double SeekMaximum => LengthSeconds > 0 ? LengthSeconds : 1;
+
+    /// <summary>投屏时本地静音开关文案：当前静音则点一下恢复声音。</summary>
+    public string LocalSoundButtonText => IsLocalMuted ? "本地声音" : "本地静音";
 
     private static string FormatTime(long seconds)
     {
@@ -249,6 +269,8 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand ClearQueueCommand { get; }
     public IRelayCommand ToggleQueueCommand { get; }
     public IAsyncRelayCommand<DlanDevice> CastToDeviceCommand { get; }
+    public IRelayCommand StopCastCommand { get; }
+    public IRelayCommand ToggleLocalMuteCommand { get; }
     public IRelayCommand ClearCacheCommand { get; }
     public IRelayCommand RefreshCacheSizeCommand { get; }
     public IRelayCommand ApplyDecodeSettingsCommand { get; }
@@ -475,6 +497,8 @@ public sealed partial class MainViewModel : ObservableObject
         PlayingMeta = $"{item.Source} · {item.Meta}";
         IsPlaybackUnavailable = false;
         SubtitleText = string.Empty;
+        if (IsCasting)
+            StopCast();
         playbackService.Play(item);
         playbackService.Rate = PlaybackRate;
         SetScene(AppScene.Playing);
@@ -688,19 +712,27 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (IsCasting)
+            StopCast();
+
         StatusText = $"正在投屏到 {device.Name}…";
         CastStatusText = StatusText;
         string? sharedUrl = null;
         try
         {
+            // 起点对齐本地当前进度；之后由跟播循环持续纠偏
+            var startSeconds = Math.Max(0, playbackService.Time);
             var mediaToCast = SelectedMedia;
-            // 本地文件：先通过局域网 HTTP 分享，把本地路径换成渲染器可拉取的网络地址
             if (IsLocalFile(SelectedMedia))
             {
                 sharedUrl = localMediaShare.ShareFile(SelectedMedia.Uri, device.IpAddress);
                 if (string.IsNullOrWhiteSpace(sharedUrl))
                     throw new InvalidOperationException("无法分享本地文件（文件路径无效或无可用局域网地址）");
 
+                // libVLC 解析可能等待数秒，放后台线程避免冻结 UI
+                var probe = await Task.Run(() => playbackService.ProbeMedia(SelectedMedia.Uri));
+                long size = 0;
+                try { size = new FileInfo(SelectedMedia.Uri).Length; } catch { }
                 mediaToCast = new MediaItem
                 {
                     Name = SelectedMedia.Name,
@@ -708,19 +740,39 @@ public sealed partial class MainViewModel : ObservableObject
                     ObjectId = SelectedMedia.ObjectId,
                     ParentId = SelectedMedia.ParentId,
                     Source = "本地分享",
-                    Meta = SelectedMedia.Meta
+                    Meta = SelectedMedia.Meta,
+                    Width = probe.Width,
+                    Height = probe.Height,
+                    DurationSeconds = probe.DurationSeconds,
+                    SizeBytes = size
                 };
             }
 
-            await castService.CastAsync(device, mediaToCast);
-            CastStatusText = $"已投屏到 {device.Name}" +
-                (sharedUrl is null ? string.Empty : "（本地文件已通过局域网分享）");
+            await castService.CastAsync(device, mediaToCast, startSeconds);
+
+            castingDevice = device;
+            castingSharedUrl = sharedUrl;
+            previousMuteBeforeCast = playbackService.IsMuted;
+            playbackService.IsMuted = true;
+            IsLocalMuted = true;
+            IsCasting = true;
+            lastCastPosition = startSeconds;
+            lastCastPlaying = true;
+            lastCastSeekAt = DateTime.UtcNow;
+            castFailureCount = 0;
+            StartCastFollow();
+
+            CastStatusText = $"已投屏到 {device.Name}（跟播中，本地已静音）" +
+                (sharedUrl is null ? string.Empty : " · 本地文件已分享");
             StatusText = CastStatusText;
         }
         catch (Exception ex)
         {
             if (sharedUrl is not null)
                 localMediaShare.Release(sharedUrl);
+            castingDevice = null;
+            castingSharedUrl = null;
+            IsCasting = false;
             CastStatusText = $"投屏失败：{ex.Message}";
             StatusText = CastStatusText;
         }
@@ -737,6 +789,110 @@ public sealed partial class MainViewModel : ObservableObject
             return false;
         // 本地绝对路径或未带协议的网络地址均视为本地文件
         return !uri.Contains("://", StringComparison.Ordinal);
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.BeginInvoke(action);
+    }
+
+    private void StartCastFollow()
+    {
+        castFollowCts?.Cancel();
+        castFollowCts = new CancellationTokenSource();
+        _ = Task.Run(() => CastFollowLoopAsync(castFollowCts.Token));
+    }
+
+    /// <summary>
+    /// 持续跟播：本地保持播放作为时钟源，每秒检查一次；播放状态变化立即同步，
+    /// 进度偏差超过 2 秒且距上次纠偏至少 2 秒才发 Seek，避免接收端频繁缓冲。
+    /// </summary>
+    private async Task CastFollowLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(1000, token);
+                var device = castingDevice;
+                if (device is null || !IsCasting)
+                    break;
+                // 本地已停止或切换到无媒体状态：跟播结束
+                if (playbackService.MediaPlayer?.Media is null)
+                {
+                    RunOnUi(() => StopCast("本地播放已停止，跟播结束"));
+                    break;
+                }
+
+                var playing = playbackService.IsPlaying;
+                var position = Math.Max(0, playbackService.Time);
+
+                if (playing != lastCastPlaying)
+                {
+                    if (playing)
+                        await castService.PlayAsync(device, token);
+                    else
+                        await castService.PauseAsync(device, token);
+                    lastCastPlaying = playing;
+                    castFailureCount = 0;
+                }
+
+                if (playing && Math.Abs(position - lastCastPosition) >= 2 &&
+                    DateTime.UtcNow - lastCastSeekAt >= TimeSpan.FromSeconds(2))
+                {
+                    await castService.SeekAsync(device, position, token);
+                    lastCastPosition = position;
+                    lastCastSeekAt = DateTime.UtcNow;
+                    castFailureCount = 0;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                castFailureCount++;
+                if (castFailureCount >= 3)
+                {
+                    RunOnUi(() => StopCast($"跟播中断：{ex.Message}"));
+                    break;
+                }
+            }
+        }
+    }
+
+    private void StopCast(string? message = null)
+    {
+        castFollowCts?.Cancel();
+        castFollowCts = null;
+        var device = castingDevice;
+        castingDevice = null;
+        var sharedUrl = castingSharedUrl;
+        castingSharedUrl = null;
+
+        if (device is not null)
+            _ = Task.Run(async () => { try { await castService.StopAsync(device); } catch { } });
+        if (sharedUrl is not null)
+            localMediaShare.Release(sharedUrl);
+
+        playbackService.IsMuted = previousMuteBeforeCast;
+        IsLocalMuted = previousMuteBeforeCast;
+        IsCasting = false;
+        CastStatusText = message ?? "已停止投屏";
+        StatusText = CastStatusText;
+    }
+
+    private void ToggleLocalMute()
+    {
+        playbackService.IsMuted = !playbackService.IsMuted;
+        IsLocalMuted = playbackService.IsMuted;
+        CastStatusText = IsLocalMuted ? "本地已静音，投屏继续" : "本地声音已打开，投屏继续";
+        StatusText = CastStatusText;
     }
 
     private void ClearCache()

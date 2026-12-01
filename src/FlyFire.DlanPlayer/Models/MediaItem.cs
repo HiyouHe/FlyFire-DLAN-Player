@@ -13,6 +13,13 @@ public partial class MediaItem : ObservableObject
     [ObservableProperty] private string deviceUsn = string.Empty;
     [ObservableProperty] private bool isContainer;
     [ObservableProperty] private bool isPlaying;
+    // 投屏元数据：DLNA res 属性 / 本地探测结果，用于生成正确的 DIDL，避免渲染器猜错宽高或格式
+    [ObservableProperty] private string protocolInfo = string.Empty;
+    [ObservableProperty] private string mimeType = string.Empty;
+    [ObservableProperty] private long sizeBytes;
+    [ObservableProperty] private long durationSeconds;
+    [ObservableProperty] private int width;
+    [ObservableProperty] private int height;
 
     public bool IsPlayable => !IsContainer && !string.IsNullOrWhiteSpace(Uri);
 }

@@ -44,7 +44,9 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
 
         var token = Guid.NewGuid().ToString("N");
         files[token] = Path.GetFullPath(localPath);
-        return $"http://{host}:{port}/media/{token}";
+        // URL 带扩展名可让渲染器从地址直接判断格式，避免只靠 Content-Type 猜错宽高/解码方式
+        var extension = Path.GetExtension(localPath);
+        return $"http://{host}:{port}/media/{token}{extension}";
     }
 
     public void Release(string? url)
@@ -55,11 +57,19 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         var idx = url.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
         if (idx < 0)
             return;
-        var token = url[(idx + marker.Length)..].Split('?', '/')[0];
+        var token = ExtractToken(url[(idx + marker.Length)..]);
         files.TryRemove(token, out _);
     }
 
     public void ReleaseAll() => files.Clear();
+
+    /// <summary>从 /media/{token}.ext 中取回纯 token（URL 带扩展名便于渲染器识别格式）。</summary>
+    private static string ExtractToken(string segment)
+    {
+        var token = segment.Split('?', '/')[0];
+        var dot = token.IndexOf('.');
+        return dot >= 0 ? token[..dot] : token;
+    }
 
     /// <summary>优先选与设备同网段的本机地址，否则退回到第一个可用局域网地址。</summary>
     private string? PickHostAddress(string deviceIp)
@@ -149,7 +159,7 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
                 var path = parts[1];
                 const string marker = "/media/";
                 var idx = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-                var token = idx < 0 ? string.Empty : path[(idx + marker.Length)..].Split('?', '/')[0];
+                var token = idx < 0 ? string.Empty : ExtractToken(path[(idx + marker.Length)..]);
                 if (!files.TryGetValue(token, out var filePath) || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
                 {
                     await WriteResponseAsync(stream, "404 Not Found", null, null);
