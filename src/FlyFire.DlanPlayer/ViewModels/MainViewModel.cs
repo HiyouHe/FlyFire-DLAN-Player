@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ISettingsService settingsService;
     private readonly IGpuService gpuService;
     private readonly ILocalMediaShareService localMediaShare;
+    private readonly IMediaSliceService mediaSliceService;
     private readonly IUrlMediaService urlMediaService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
@@ -28,6 +29,7 @@ public sealed partial class MainViewModel : ObservableObject
     // 投屏状态：起点对齐 + 指令同步（播放/暂停/拖动），接收端自行播放
     private DlanDevice? castingDevice;
     private string? castingSharedUrl;
+    private string? castingSlicePath;
     private bool previousMuteBeforeCast;
     private int castFailureCount;
     private CancellationTokenSource? castDiagCts;
@@ -48,6 +50,7 @@ public sealed partial class MainViewModel : ObservableObject
         ISettingsService settingsService,
         IGpuService gpuService,
         ILocalMediaShareService localMediaShare,
+        IMediaSliceService mediaSliceService,
         IUrlMediaService urlMediaService)
     {
         this.discoveryService = discoveryService;
@@ -61,6 +64,7 @@ public sealed partial class MainViewModel : ObservableObject
         this.settingsService = settingsService;
         this.gpuService = gpuService;
         this.localMediaShare = localMediaShare;
+        this.mediaSliceService = mediaSliceService;
         this.urlMediaService = urlMediaService;
 
         GpuAdapters = gpuService.GetAdapters();
@@ -327,15 +331,41 @@ public sealed partial class MainViewModel : ObservableObject
         if (double.IsNaN(value) || double.IsInfinity(value))
             return;
 
-        var max = Math.Max(0, LengthSeconds);
-        var seconds = (long)Math.Clamp(Math.Round(value), 0, max);
+        // 时长未知（LengthSeconds<=0）时不钳到 0，允许网络流按点击位置跳转
+        var max = LengthSeconds;
+        var seconds = (long)Math.Clamp(Math.Round(value), 0, Math.Max(0, max));
+
+        // 保存跳转前的播放状态：部分播放器在 Seek 后会自行恢复播放，需显式还原用户原状态
+        var wasPlaying = playbackService.IsPlaying;
         playbackService.Time = seconds;
         TimeSeconds = seconds;
+        // Seek 若意外改变了播放/暂停状态，切换一次还原为用户原来的状态
+        if (playbackService.IsPlaying != wasPlaying)
+            playbackService.PlayPause();
 
-        // 指令同步：投屏中用户拖动进度条时推一次 Seek；不做周期性纠偏，避免接收端反复缓冲卡顿
+        // 指令同步：投屏中用户拖动进度条时推一次 Seek，并读回校验；
+        // 不做周期性纠偏，避免接收端反复缓冲卡顿。
         var device = castingDevice;
         if (IsCasting && device is not null)
-            _ = PushCastActionAsync(() => castService.SeekAsync(device, seconds), "跳转");
+            _ = PushCastSeekWithVerifyAsync(device, seconds);
+    }
+
+    /// <summary>投屏跳转：推一次 Seek 后读回位置校验，偏差记入 cast.log（只读验证，不做周期纠偏）。</summary>
+    private async Task PushCastSeekWithVerifyAsync(DlanDevice device, long seconds)
+    {
+        try
+        {
+            await castService.SeekAsync(device, seconds);
+            await Task.Delay(500);
+            var actual = await castService.GetPositionSecondsAsync(device);
+            CastLog.Write($"投屏跳转：目标={seconds}s 读回={actual?.ToString() ?? "不支持"}");
+            if (actual is not null && Math.Abs(actual.Value - seconds) > 3)
+                CastLog.Write($"投屏跳转读回偏差>{3}s（设备可能不支持 Seek，未自动重发以避免反复缓冲）");
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"投屏跳转失败：{ex.Message}");
+        }
     }
 
     partial void OnTimeSecondsChanged(long value) => OnPropertyChanged(nameof(TimeText));
@@ -954,6 +984,7 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = $"正在投屏到 {device.Name}…";
         CastStatusText = StatusText;
         string? sharedUrl = null;
+        string? slicePath = null;
         try
         {
             // 起点对齐本地当前进度；之后由用户操作（播放/暂停/拖动）指令同步，不做周期性纠偏
@@ -961,30 +992,46 @@ public sealed partial class MainViewModel : ObservableObject
             var mediaToCast = SelectedMedia;
             if (IsLocalFile(SelectedMedia))
             {
-                sharedUrl = localMediaShare.ShareFile(SelectedMedia.Uri, device.IpAddress);
+                StatusText = "正在准备投屏内容（从当前播放点切片）…";
+                CastStatusText = StatusText;
+
+                // 预切片：把本地文件从当前进度转封装成临时 TS，渲染器从头播放即等于从当前点开始，
+                // 绕开部分设备对 HTTP 流 Seek 回 200 OK 却仍从头播的假 OK 问题。
+                slicePath = await mediaSliceService.SliceAsync(SelectedMedia.Uri, startSeconds);
+
+                var shareSource = slicePath ?? SelectedMedia.Uri;
+                sharedUrl = localMediaShare.ShareFile(shareSource, device.IpAddress);
                 if (string.IsNullOrWhiteSpace(sharedUrl))
                     throw new InvalidOperationException("无法分享本地文件（文件路径无效或无可用局域网地址）");
+
+                // 切片后渲染端从头播放，起点应传 0；切片失败回退时仍按本地进度 Seek
+                var castStart = slicePath is not null ? 0 : startSeconds;
 
                 // libVLC 解析可能等待数秒，放后台线程避免冻结 UI
                 var probe = await Task.Run(() => playbackService.ProbeMedia(SelectedMedia.Uri));
                 long size = 0;
-                try { size = new FileInfo(SelectedMedia.Uri).Length; } catch { }
+                try { size = new FileInfo(shareSource).Length; } catch { }
                 mediaToCast = new MediaItem
                 {
                     Name = SelectedMedia.Name,
                     Uri = sharedUrl,
                     ObjectId = SelectedMedia.ObjectId,
                     ParentId = SelectedMedia.ParentId,
-                    Source = "本地分享",
+                    Source = slicePath is not null ? "本地切片" : "本地分享",
                     Meta = SelectedMedia.Meta,
                     Width = probe.Width,
                     Height = probe.Height,
-                    DurationSeconds = probe.DurationSeconds,
+                    DurationSeconds = slicePath is not null ? probe.DurationSeconds - startSeconds : probe.DurationSeconds,
                     SizeBytes = size
                 };
-            }
 
-            await castService.CastAsync(device, mediaToCast, startSeconds);
+                await castService.CastAsync(device, mediaToCast, castStart);
+                castingSlicePath = slicePath;
+            }
+            else
+            {
+                await castService.CastAsync(device, mediaToCast, startSeconds);
+            }
 
             castingDevice = device;
             castingSharedUrl = sharedUrl;
@@ -996,7 +1043,11 @@ public sealed partial class MainViewModel : ObservableObject
             StartCastDiagnostic();
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
-            CastStatusText = $"已投屏到 {device.Name}（接收端自行播放；本机换片/停止不影响投屏，点「停止投屏」按钮结束）" +
+            var prefix = slicePath is not null
+                ? $"已从当前进度（{startSeconds}s）切片投屏到 {device.Name}"
+                : $"已投屏到 {device.Name}";
+            CastStatusText = prefix +
+                "（接收端自行播放；本机换片/停止不影响投屏，点「停止投屏」按钮结束）" +
                 (sharedUrl is null ? string.Empty : " · 本地文件已分享");
             StatusText = CastStatusText;
         }
@@ -1004,8 +1055,11 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (sharedUrl is not null)
                 localMediaShare.Release(sharedUrl);
+            if (slicePath is not null)
+                mediaSliceService.Release(slicePath);
             castingDevice = null;
             castingSharedUrl = null;
+            castingSlicePath = null;
             IsCasting = false;
             CastStatusText = $"投屏失败：{ex.Message}";
             StatusText = CastStatusText;
@@ -1123,6 +1177,8 @@ public sealed partial class MainViewModel : ObservableObject
         castingDevice = null;
         var sharedUrl = castingSharedUrl;
         castingSharedUrl = null;
+        var slicePath = castingSlicePath;
+        castingSlicePath = null;
 
         // 本机状态立即恢复
         playbackService.IsMuted = previousMuteBeforeCast;
@@ -1135,14 +1191,16 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (sharedUrl is not null)
                 localMediaShare.Release(sharedUrl);
+            if (slicePath is not null)
+                mediaSliceService.Release(slicePath);
             return null;
         }
 
-        return Task.Run(() => ClearReceiverAsync(device, sharedUrl));
+        return Task.Run(() => ClearReceiverAsync(device, sharedUrl, slicePath));
     }
 
     /// <summary>清空接收端当前媒体（Stop + ClearQueue + 空 URI），最后释放本地分享 URL。</summary>
-    private async Task ClearReceiverAsync(DlanDevice device, string? sharedUrl)
+    private async Task ClearReceiverAsync(DlanDevice device, string? sharedUrl, string? slicePath = null)
     {
         try
         {
@@ -1156,6 +1214,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (sharedUrl is not null)
                 localMediaShare.Release(sharedUrl);
+            if (slicePath is not null)
+                mediaSliceService.Release(slicePath);
         }
     }
 

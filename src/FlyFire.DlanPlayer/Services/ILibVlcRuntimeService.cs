@@ -10,4 +10,7 @@ public interface ILibVlcRuntimeService
         CancellationToken cancellationToken = default);
 
     RuntimeStatus GetStatus();
+
+    /// <summary>libVLC 运行时所在目录（供预切片等独立 LibVLC 实例初始化使用）。</summary>
+    string RuntimeDirectory { get; }
 }

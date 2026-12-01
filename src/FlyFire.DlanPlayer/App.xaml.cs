@@ -38,6 +38,7 @@ public partial class App : Application
         collection.AddSingleton<ISettingsService, SettingsService>();
         collection.AddSingleton<IGpuService, GpuService>();
         collection.AddSingleton<ILocalMediaShareService, LocalMediaShareService>();
+        collection.AddSingleton<IMediaSliceService, MediaSliceService>();
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
         collection.AddSingleton<MainViewModel>();
 

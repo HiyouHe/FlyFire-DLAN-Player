@@ -4,6 +4,8 @@ obj/
 publish/
 *.dll
 *.exe
+# 例外：随包附带的 yt-dlp 工具（开源仓库需包含，否则 clone 后无法解析动态站点）
+!tools/yt-dlp.exe
 *.pdb
 *.cache
 

@@ -8,6 +8,8 @@ public partial class MediaItem : ObservableObject
     [ObservableProperty] private string meta = string.Empty;
     [ObservableProperty] private string source = string.Empty;
     [ObservableProperty] private string uri = string.Empty;
+    // 分离音轨：DASH 站点（如 B站）视频流与音频流分开，libVLC 通过 :input-slave 加载音频。
+    [ObservableProperty] private string slaveUri = string.Empty;
     [ObservableProperty] private string objectId = string.Empty;
     [ObservableProperty] private string parentId = string.Empty;
     [ObservableProperty] private string deviceUsn = string.Empty;

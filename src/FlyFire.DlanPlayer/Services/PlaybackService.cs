@@ -130,10 +130,10 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             return;
         }
 
-        PlayFile(item.Uri);
+        PlayFile(item.Uri, item.SlaveUri);
     }
 
-    public void PlayFile(string path)
+    public void PlayFile(string path, string slavePath = "")
     {
         if (!IsInitialized || libVlc is null || mediaPlayer is null ||
             string.IsNullOrWhiteSpace(path))
@@ -142,7 +142,11 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         // 不再在 UI 线程同步 Stop + Dispose：libVLC 的 Stop()/Dispose() 会等待解码线程退出，
         // 网络流/大文件切换时可能长时间阻塞 UI；MediaPlayer.Media setter 自身会释放旧 Media，
         // 无需手动 Dispose。直接换 Media 即可，让切换异步完成。
-        mediaPlayer.Media = new Media(libVlc, new Uri(path));
+        var media = new Media(libVlc, new Uri(path));
+        // DASH 站点（B站等）视频/音频分离：把音频流作为从属输入一起加载，否则只有画面没有声音。
+        if (!string.IsNullOrWhiteSpace(slavePath))
+            media.AddOption($":input-slave={slavePath}");
+        mediaPlayer.Media = media;
         mediaPlayer.Play();
         StateChanged?.Invoke();
     }
@@ -189,7 +193,11 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         {
             if (mediaPlayer is null)
                 return;
-            var seconds = Math.Clamp(value, 0, Math.Max(0, ToSeconds(mediaPlayer.Length)));
+            // 时长未知（Length<=0，部分网络流）时不再把目标钳到 0，否则跳转永远回到开头。
+            var length = ToSeconds(mediaPlayer.Length);
+            var seconds = length > 0
+                ? Math.Clamp(value, 0, length)
+                : Math.Max(0, value);
             mediaPlayer.Time = seconds * 1000;
         }
     }

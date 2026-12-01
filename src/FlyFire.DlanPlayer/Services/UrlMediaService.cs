@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Text;
@@ -8,9 +9,10 @@ namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
 /// 地址栏解析服务：
-/// - 媒体直链（mp4/mkv/m3u8/ts 等，或带 video/ 内容类型）直接播放（libVLC 原生支持 HLS/M3U8）；
-/// - 网页地址抓取 HTML，从 video/source 标签、m3u8/mp4 链接、JSON 中的 url 字段提取候选视频，
-///   去重后按出现顺序返回供用户选择。
+/// - 媒体直链（mp4/mkv/m3u8/ts 等）直接播放（libVLC 原生支持 HLS/M3U8）；
+/// - 网页地址先交给随包附带的 yt-dlp 解析真实流地址（支持 B站等动态站点），
+///   yt-dlp 失败时回退静态 HTML 正则提取（video/source 标签、m3u8/mp4 链接）。
+/// - DASH 站点（视频/音频分离）返回主 URL + SlaveUrl，播放端用 :input-slave 加载音轨。
 /// </summary>
 public sealed class UrlMediaService : IUrlMediaService
 {
@@ -21,7 +23,6 @@ public sealed class UrlMediaService : IUrlMediaService
         ".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a"
     ];
 
-    // m3u8/mp4 等直链（可能带查询串）；以及 <video>/<source src>、JSON url 字段
     private static readonly Regex MediaUrlRegex = new(
         "https?://[^\"'<>\\s\\\\]+?\\.(?:m3u8|mp4|m4v|mkv|avi|mov|wmv|flv|webm|ts|mp3|wav|flac|aac|ogg)(?:\\?[^\"'<>\\s\\\\]*)?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -29,6 +30,22 @@ public sealed class UrlMediaService : IUrlMediaService
     private static readonly Regex SrcAttrRegex = new(
         "(?:src|data-src|data-video|data-url)\\s*=\\s*[\"']([^\"']+)[\"']",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>yt-dlp.exe 位置：发布包在 tools 目录，开发运行时从源码 tools 回退。</summary>
+    private static string YtdlpPath
+    {
+        get
+        {
+            var baseDir = AppContext.BaseDirectory;
+            var candidates = new[]
+            {
+                Path.Combine(baseDir, "tools", "yt-dlp.exe"),
+                Path.Combine(baseDir, "yt-dlp.exe"),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "..", "tools", "yt-dlp.exe"))
+            };
+            return candidates.FirstOrDefault(File.Exists) ?? string.Empty;
+        }
+    }
 
     public async Task<IReadOnlyList<UrlMediaResult>> ResolveAsync(
         string input, CancellationToken cancellationToken = default)
@@ -61,7 +78,100 @@ public sealed class UrlMediaService : IUrlMediaService
         if (isMediaExt)
             return [new UrlMediaResult { IsDirect = true, Title = Path.GetFileName(path), Url = text }];
 
-        // 网页：抓取 HTML 并提取视频候选
+        // 网页地址：先试 yt-dlp（支持动态站点），失败回退静态 HTML
+        var ytdlp = await ResolveByYtdlpAsync(text, cancellationToken);
+        if (ytdlp.Count > 0)
+            return ytdlp;
+
+        return await ResolveByHtmlAsync(uri, cancellationToken);
+    }
+
+    /// <summary>
+    /// 调用 yt-dlp -g 拿真实流地址。输出一行=单流（可直接播），两行=DASH（视频+音频）。
+    /// 失败返回空列表，由调用方回退静态提取。
+    /// </summary>
+    private static async Task<IReadOnlyList<UrlMediaResult>> ResolveByYtdlpAsync(
+        string url, CancellationToken cancellationToken)
+    {
+        var exe = YtdlpPath;
+        if (string.IsNullOrWhiteSpace(exe))
+            return [];
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                // bestvideo+bestaudio 优先； unavailable 时退回 best（单流）
+                Arguments = $"--no-warnings --no-playlist -f \"bestvideo+bestaudio/best\" -g \"{url}\"",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+
+            using var process = Process.Start(psi);
+            if (process is null)
+                return [];
+
+            var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(60));
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                return [];
+            }
+
+            var stdout = (await outputTask).Trim();
+            var stderr = await errorTask;
+            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            {
+                CastLog.Write($"yt-dlp 解析失败：{stderr.Trim().Split('\n').FirstOrDefault()}");
+                return [];
+            }
+
+            var lines = stdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                            l.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (lines.Length == 0)
+                return [];
+
+            var main = lines[0];
+            var slave = lines.Length >= 2 ? lines[1] : string.Empty;
+            var fileName = Path.GetFileName(new Uri(main).AbsolutePath);
+            CastLog.Write($"yt-dlp 解析成功：{lines.Length} 路流（主={main.Split('?')[0]}）");
+            return
+            [
+                new UrlMediaResult
+                {
+                    IsDirect = true,
+                    Title = string.IsNullOrWhiteSpace(fileName) ? "网络视频" : fileName,
+                    Url = main,
+                    SlaveUrl = slave,
+                    Source = "ytdlp"
+                }
+            ];
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"yt-dlp 解析异常：{ex.Message}");
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<UrlMediaResult>> ResolveByHtmlAsync(
+        Uri uri, CancellationToken cancellationToken)
+    {
         string html;
         try
         {
@@ -105,7 +215,7 @@ public sealed class UrlMediaService : IUrlMediaService
                 : title;
             if (string.IsNullOrWhiteSpace(name))
                 name = abs.Host;
-            found.Add(new UrlMediaResult { IsDirect = true, Title = name, Url = url });
+            found.Add(new UrlMediaResult { IsDirect = true, Title = name, Url = url, Source = "html" });
         }
 
         foreach (Match m in MediaUrlRegex.Matches(html))
@@ -114,7 +224,6 @@ public sealed class UrlMediaService : IUrlMediaService
         foreach (Match m in SrcAttrRegex.Matches(html))
         {
             var raw = m.Groups[1].Value;
-            // 只保留看起来是媒体地址的 src，避免把 js/css/图片混入
             var lower = raw.ToLowerInvariant();
             if (MediaExtensions.Any(e => lower.Contains(e, StringComparison.Ordinal)) ||
                 lower.Contains("/video", StringComparison.Ordinal) ||
@@ -123,7 +232,7 @@ public sealed class UrlMediaService : IUrlMediaService
         }
 
         if (found.Count == 0)
-            return [new UrlMediaResult { Message = "页面中未发现可播放的视频地址（支持 m3u8/mp4 等直链）。" }];
+            return [new UrlMediaResult { Message = "页面中未发现可播放的视频地址（支持 m3u8/mp4 直链；动态站点请确认 tools/yt-dlp.exe 存在）。" }];
 
         return found;
     }
@@ -135,7 +244,7 @@ public sealed class UrlMediaService : IUrlMediaService
         var mime = ext.ToLowerInvariant() switch
         {
             ".m3u8" => "application/x-mpegURL",
-            ".mp4" or ".m4v" => "video/mp4",
+            ".mp4" or ".m4v" or ".m4s" => "video/mp4",
             ".mkv" => "video/x-matroska",
             ".avi" => "video/x-msvideo",
             ".mov" => "video/quicktime",
@@ -148,9 +257,10 @@ public sealed class UrlMediaService : IUrlMediaService
         return new MediaItem
         {
             Name = string.IsNullOrWhiteSpace(result.Title) ? Path.GetFileName(uri) : result.Title,
-            Meta = mime.StartsWith("audio/", StringComparison.Ordinal) ? "网络音频" : "网络视频",
-            Source = "地址栏",
+            Meta = string.IsNullOrWhiteSpace(result.SlaveUrl) ? "网络视频" : "网络视频（分离音轨）",
+            Source = result.Source == "ytdlp" ? "yt-dlp" : "地址栏",
             Uri = uri,
+            SlaveUri = result.SlaveUrl,
             MimeType = mime
         };
     }

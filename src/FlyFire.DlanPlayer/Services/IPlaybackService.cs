@@ -10,7 +10,7 @@ public interface IPlaybackService
     void Initialize(string libraryPath, string decodeMode = "auto", int gpuAdapterIndex = -1);
     string DecodeInfo { get; }
     void Play(MediaItem item);
-    void PlayFile(string path);
+    void PlayFile(string path, string slavePath = "");
     void PlayPause();
     void Stop();
     long Time { get; set; }

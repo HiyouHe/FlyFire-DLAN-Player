@@ -483,6 +483,7 @@
                 <TextBlock Grid.Column="1" Text="{Binding TimeText}" Margin="12,0,8,0"
                            VerticalAlignment="Center" Foreground="{StaticResource TextBrush}"/>
                 <Slider Grid.Column="2" x:Name="SeekSlider" Style="{StaticResource AccentSlider}"
+                        IsMoveToPointEnabled="True"
                         Minimum="0" Maximum="{Binding SeekMaximum}"
                         Value="{Binding TimeSeconds, Mode=OneWay}" VerticalAlignment="Center"
                         PreviewMouseDown="SeekSlider_PreviewMouseDown" PreviewMouseUp="SeekSlider_PreviewMouseUp"
