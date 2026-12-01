@@ -154,6 +154,7 @@ public sealed partial class MainViewModel : ObservableObject
         PlayFromPlaylistCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Playlist));
         OpenLocalFileCommand = new AsyncRelayCommand(OpenLocalFileAsync);
         GoBackCommand = new AsyncRelayCommand(GoBackAsync, () => browseHistory.Count > 0);
+        ReturnToPlaybackCommand = new RelayCommand(() => SetScene(AppScene.Playing), () => CanReturnToPlayback);
         PlayPauseCommand = new RelayCommand(() =>
         {
             playbackService.PlayPause();
@@ -381,18 +382,26 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CastButtonToolTip));
         CastToDeviceCommand.NotifyCanExecuteChanged();
     }
+    /// <summary>浏览共享目录时是否显示「返回播放」：有正在播放的媒体且当前不在播放画面。</summary>
+    public bool CanReturnToPlayback => SelectedMedia is not null &&
+        Scene is not (AppScene.Playing or AppScene.Fullscreen);
+
     partial void OnSelectedMediaChanged(MediaItem? value)
     {
         OnPropertyChanged(nameof(CanCast));
         OnPropertyChanged(nameof(CastButtonToolTip));
+        OnPropertyChanged(nameof(CanReturnToPlayback));
         CastToDeviceCommand.NotifyCanExecuteChanged();
         AddCurrentToPlaylistCommand.NotifyCanExecuteChanged();
+        ReturnToPlaybackCommand.NotifyCanExecuteChanged();
     }
     partial void OnSceneChanged(AppScene value)
     {
         OnPropertyChanged(nameof(CanCast));
         OnPropertyChanged(nameof(CastButtonToolTip));
+        OnPropertyChanged(nameof(CanReturnToPlayback));
         CastToDeviceCommand.NotifyCanExecuteChanged();
+        ReturnToPlaybackCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>界面显示的版本号，统一带 Ver：前缀（协议 User-Agent 仍用 AppVersion.Display 原值）。</summary>
@@ -500,6 +509,7 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand<double> SeekCommand { get; }
     public IRelayCommand<double> VolumeCommand { get; }
     public IRelayCommand ToggleFullscreenCommand { get; }
+    public IRelayCommand ReturnToPlaybackCommand { get; }
     public IAsyncRelayCommand RetryDownloadCommand { get; }
     public IRelayCommand OpenSettingsCommand { get; }
     public IRelayCommand OpenAboutCommand { get; }
@@ -687,7 +697,7 @@ public sealed partial class MainViewModel : ObservableObject
             SharePathText = pathText;
             IsShareEmpty = MediaItems.Count == 0;
             EmptyHintText = IsShareEmpty ? "该目录没有可浏览的共享内容" : string.Empty;
-            SetScene(AppScene.Browse);
+            EnterBrowseScene();
             StatusText = IsShareEmpty ? EmptyHintText : $"{pathText} · 共 {MediaItems.Count} 项";
         }
         catch (Exception ex)
@@ -696,9 +706,20 @@ public sealed partial class MainViewModel : ObservableObject
             IsShareEmpty = true;
             EmptyHintText = $"读取共享内容失败：{ex.Message}";
             SharePathText = pathText;
-            SetScene(AppScene.Browse);
+            EnterBrowseScene();
             StatusText = EmptyHintText;
         }
+    }
+
+    /// <summary>
+    /// 浏览共享目录时：若中间正显示播放画面（有媒体且处于播放/全屏），保留画面不切 Browse；
+    /// 只有空闲时才进海报墙。右栏共享列表照常刷新，播放不受影响。
+    /// </summary>
+    private void EnterBrowseScene()
+    {
+        if (SelectedMedia is not null && Scene is AppScene.Playing or AppScene.Fullscreen)
+            return;
+        SetScene(AppScene.Browse);
     }
 
     private async Task GoBackAsync()

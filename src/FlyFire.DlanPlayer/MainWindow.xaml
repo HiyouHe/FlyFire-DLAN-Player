@@ -166,6 +166,7 @@
                         </StackPanel>
                     </Border>
                     <Grid>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <ItemsControl ItemsSource="{Binding DisplayDevices}" Margin="0,4,0,0">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -230,6 +231,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    </ScrollViewer>
                         <TextBlock Text="{Binding EmptyDeviceHintText}" Foreground="{StaticResource Text2Brush}"
                                    FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -283,10 +285,15 @@
                                 <Button Style="{StaticResource ToolButton}" Content="← 上级" Padding="6,3"
                                         Margin="10,0,0,0" Command="{Binding GoBackCommand}"
                                         ToolTip="返回上一级目录"/>
+                                <Button Style="{StaticResource ToolButton}" Content="▶ 返回播放" Padding="6,3"
+                                        Margin="10,0,0,0" Command="{Binding ReturnToPlaybackCommand}"
+                                        ToolTip="回到当前正在播放的画面"
+                                        Visibility="{Binding CanReturnToPlayback, Converter={StaticResource BoolToVisibility}}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <ItemsControl Grid.Row="1" ItemsSource="{Binding MediaItems}" Margin="8">
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding MediaItems}" Margin="8">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <WrapPanel/>
@@ -315,6 +322,7 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    </ScrollViewer>
                     <TextBlock Grid.Row="1" Text="{Binding EmptyHintText}" Foreground="{StaticResource Text2Brush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                                Visibility="{Binding IsShareEmpty, Converter={StaticResource BoolToVisibility}}"/>
@@ -380,6 +388,7 @@
                     <Grid>
                         <!-- 共享列表（默认） -->
                         <Grid Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -425,6 +434,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
+                            </ScrollViewer>
                             <TextBlock Text="{Binding EmptyHintText}" Foreground="{StaticResource Text2Brush}"
                                        FontSize="12" TextWrapping="Wrap" Margin="18,20"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
