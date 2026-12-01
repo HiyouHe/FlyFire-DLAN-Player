@@ -41,12 +41,12 @@
 
     <!-- 强调色轻量按钮：与左侧栏目标题同色，用于「↻ 刷新」等操作 -->
     <Style x:Key="AccentToolButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
-        <Setter Property="Foreground" Value="#FF6B35"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#24FF6B35"/>
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
-                <Setter Property="Foreground" Value="#FF6B35"/>
+                <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Opacity" Value="0.45"/>
@@ -55,12 +55,12 @@
     </Style>
 
     <Style x:Key="PrimaryToolButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
-        <Setter Property="Foreground" Value="#FF6B35"/>
-        <Setter Property="BorderBrush" Value="#7A3C22"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentDimBrush}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#24FF6B35"/>
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                 <Setter Property="Foreground" Value="White"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -84,19 +84,19 @@
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="#303030"/>
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                 <Setter Property="Foreground" Value="White"/>
             </Trigger>
         </Style.Triggers>
     </Style>
 
     <Style x:Key="AccentChipButton" TargetType="Button" BasedOn="{StaticResource ChipButton}">
-        <Setter Property="Foreground" Value="#FF6B35"/>
-        <Setter Property="BorderBrush" Value="#7A3C22"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentDimBrush}"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#24FF6B35"/>
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                 <Setter Property="Foreground" Value="White"/>
             </Trigger>
         </Style.Triggers>
@@ -110,13 +110,13 @@
         <Setter Property="Padding" Value="6,4"/>
         <Style.Triggers>
             <DataTrigger Binding="{Binding IsCasting}" Value="True">
-                <Setter Property="Background" Value="#FF6B35"/>
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                 <Setter Property="Foreground" Value="#1A1A1A"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
             </DataTrigger>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                 <Setter Property="Foreground" Value="White"/>
             </Trigger>
             <!-- 本机无可播内容且未投屏时置灰，放最后以覆盖 IsMouseOver -->
@@ -155,9 +155,9 @@
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="Template" Value="{StaticResource FlatButtonTemplate}"/>
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="Width" Value="38"/>
         <Setter Property="Height" Value="38"/>
         <Setter Property="Padding" Value="0"/>
@@ -166,9 +166,9 @@
         <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="#24FF6B35"/>
-                <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
-                <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Opacity" Value="0.4"/>
@@ -190,7 +190,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="BorderBrush" Value="#FF6B35"/>
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Bd" Property="Background" Value="#151515"/>

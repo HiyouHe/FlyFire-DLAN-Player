@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlyFire · 主题色与多语言设计预览</title>
+<style>
+  :root{
+    --accent:#FF6B35;
+    --accent-dim:#7A3C22;
+    --bg:#050505; --panel:#141414; --panel2:#1C1C1C; --line:#2A2A2A;
+    --text:#E8E8E8; --text2:#9A9A9A; --muted:#6A6A6A;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Microsoft YaHei","Segoe UI",sans-serif;font-size:13px;line-height:1.6;}
+  .wrap{max-width:1080px;margin:0 auto;padding:32px 24px 80px;}
+  h1{font-size:20px;font-weight:500;margin:0 0 4px;}
+  .sub{color:var(--muted);font-size:12px;margin:0 0 28px;}
+  h2{font-size:15px;font-weight:500;color:var(--accent);border-bottom:1px solid var(--line);padding-bottom:8px;margin:36px 0 14px;}
+  h2 .num{color:var(--muted);margin-right:8px;}
+  h3{font-size:13px;font-weight:600;color:#C8C8C8;margin:18px 0 8px;}
+  p{color:var(--text2);margin:0 0 10px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:18px 20px;margin:14px 0;}
+  .tip{background:#15110E;border-left:3px solid var(--accent);padding:10px 14px;color:#C8B8A8;font-size:12px;margin:12px 0;}
+  .warn{background:#1A1410;border-left:3px solid #C8782E;padding:10px 14px;color:#C8B8A8;font-size:12px;margin:12px 0;}
+  code{background:#1A1A1A;color:#FFB27A;padding:1px 5px;font-size:12px;}
+
+  /* --- 模拟工具栏 --- */
+  .toolbar{background:var(--panel2);border:1px solid var(--line);border-radius:3px;height:44px;display:flex;align-items:center;padding:0 10px;gap:6px;position:relative;}
+  .tool-left{display:flex;gap:6px;align-items:center;}
+  .tool-right{margin-left:auto;display:flex;gap:6px;align-items:center;position:relative;}
+  .tb{background:#242424;border:1px solid var(--line);color:var(--text);border-radius:2px;padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap;}
+  .tb:hover{border-color:var(--accent);color:var(--accent);}
+  .tb.accent{background:var(--accent);border-color:var(--accent);color:#FFF;font-weight:600;}
+  .sep{width:1px;height:18px;background:var(--line);margin:0 4px;}
+  .marker{position:absolute;top:-9px;right:150px;color:var(--muted);font-size:10px;}
+  .arrow{color:var(--accent);font-size:11px;margin-left:4px;}
+
+  /* --- 弹出层 --- */
+  .pop{position:absolute;top:38px;right:0;background:#1C1C1C;border:1px solid var(--accent);border-radius:3px;box-shadow:0 8px 24px #000A;z-index:10;display:none;}
+  .pop.open{display:block;}
+  .palette{width:268px;padding:12px;}
+  .palette-title{font-size:11px;color:var(--muted);margin-bottom:10px;display:flex;justify-content:space-between;}
+  .swatches{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;}
+  .sw{width:100%;aspect-ratio:1;border-radius:3px;cursor:pointer;border:2px solid transparent;position:relative;transition:transform .1s;}
+  .sw:hover{transform:scale(1.12);}
+  .sw.sel{border-color:#FFF;box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent);}
+  .sw .nm{position:absolute;bottom:-16px;left:50%;transform:translateX(-50%);font-size:9px;color:var(--muted);white-space:nowrap;display:none;}
+  .sw:hover .nm{display:block;}
+  .help-pop{width:190px;padding:5px;}
+  .help-item{padding:9px 12px;font-size:12px;cursor:pointer;border-radius:2px;}
+  .help-item:hover{background:#2A2A2A;color:var(--accent);}
+  .help-item .k{color:var(--muted);font-size:10px;margin-left:6px;}
+
+  /* --- 语言选择 --- */
+  .langbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  select{background:#242424;color:var(--text);border:1px solid var(--line);border-radius:2px;padding:6px 10px;font-size:12px;font-family:inherit;min-width:200px;}
+  select:focus{outline:none;border-color:var(--accent);}
+  .lang-note{color:var(--muted);font-size:11px;}
+
+  /* --- 主界面 mini mock --- */
+  .mock{background:#101010;border:1px solid var(--line);border-radius:3px;margin-top:16px;overflow:hidden;}
+  .mock-title{height:28px;background:#171717;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 10px;gap:8px;font-size:11px;color:var(--text2);}
+  .mock-win{height:10px;width:10px;border-radius:50%;background:var(--accent);display:inline-block;}
+  .mock-cols{display:grid;grid-template-columns:150px 1fr 150px;min-height:190px;transition:direction .2s;}
+  .mock-cols.rtl{direction:rtl;}
+  .mock-cols > div{padding:10px;border-right:1px solid var(--line);font-size:11px;}
+  .mock-cols > div:last-child{border-right:0;}
+  .mock-h{color:var(--accent);font-weight:600;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--line);}
+  .mock-row{padding:5px 6px;margin:3px 0;background:#1C1C1C;border-radius:2px;color:var(--text2);}
+  .mock-row.on{background:var(--accent-dim);color:#FFF;}
+  .mock-play{display:flex;align-items:center;justify-content:center;height:150px;color:#4A4A4A;font-size:12px;}
+  .mock-status{padding:6px 10px;background:#171717;border-top:1px solid var(--line);font-size:10px;color:var(--muted);}
+
+  table.cfg{border-collapse:collapse;width:100%;margin-top:8px;font-size:12px;}
+  table.cfg td{border:1px solid var(--line);padding:7px 10px;vertical-align:top;}
+  table.cfg td.k{width:150px;color:#FFB27A;background:#111;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FlyFire · 主题色与多语言设计预览</h1>
+  <p class="sub">交互演示：点工具栏右侧「主题」选 15 色，点「帮助」看菜单；下方切换语言看界面文案与阿拉伯文 RTL 布局。</p>
+
+  <h2><span class="num">01</span>工具栏右侧：主题选择 + 帮助菜单（靠右）</h2>
+  <div class="card">
+    <p style="margin-bottom:14px;">工具栏改为左右两组：左侧保留现有按钮，右侧放 <b style="color:var(--accent)">主题选择</b> 与 <b style="color:var(--accent)">帮助菜单</b>（帮助在最右）。点下面按钮体验：</p>
+    <div class="toolbar">
+      <div class="tool-left">
+        <button class="tb accent">打开本地文件</button>
+        <span class="sep"></span>
+        <button class="tb">刷新设备</button>
+        <button class="tb">投屏</button>
+        <button class="tb">AI 字幕</button>
+        <button class="tb">加入列表</button>
+        <button class="tb">播放列表</button>
+        <button class="tb">设置</button>
+      </div>
+      <div class="tool-right">
+        <span class="marker" id="marker">↑ 主题选择 → 帮助菜单</span>
+        <button class="tb" id="themeBtn" onclick="toggle('themePop',event)">◉ 主题</button>
+        <button class="tb" id="helpBtn" onclick="toggle('helpPop',event)">帮助<span class="arrow">▾</span></button>
+        <div class="pop palette" id="themePop">
+          <div class="palette-title"><span>主题色 · 15 色</span><span>点击即生效</span></div>
+          <div class="swatches" id="swatches"></div>
+        </div>
+        <div class="pop help-pop" id="helpPop">
+          <div class="help-item" onclick="alert('打开 HTML 使用说明书（内嵌 HelpWindow）')">📖 使用说明书<span class="k">Help.htm</span></div>
+          <div class="help-item" onclick="alert('打开关于窗口')">ℹ 关于<span class="k">AboutWindow</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="tip">当前强调色 <b id="curHex">#FF6B35</b> · <b id="curName">火焰橙</b>（默认）。15 色实时改变全界面强调色（按钮、图标、选中态、边框）。</div>
+    <div class="warn"><b>历史坑规避</b>：帮助菜单内<b>不要放 Separator 分隔线</b>——全局 MenuItem 样式套到 Separator 会抛异常导致菜单构建崩溃（0.0.21 投屏菜单已踩过）。菜单只放两个 MenuItem。</div>
+  </div>
+
+  <h2><span class="num">02</span>15 色主题色板</h2>
+  <div class="card">
+    <table class="cfg">
+      <tr><td class="k">作用范围</td><td>全界面强调色：工具栏/控制条按钮、播放模式矢量图标、选中高亮、边框、投屏激活态、Logo 着色、说明书主题色同步。</td></tr>
+      <tr><td class="k">运行时切换</td><td>三个画刷 <code>AccentBrush</code> / <code>AccentDimBrush</code> / <code>AccentHoverBrush</code> 在 <code>Colors.xaml</code> 中定义。WPF 的 StaticResource 共享同一个 Brush 对象——<b>改该对象的 Color 即可全界面生效，无需重启、无需改成 DynamicResource</b>；Dim/Hover 由主色按算法派生（暗化 50% / 加 14% 透明度）。</td></tr>
+      <tr><td class="k">持久化</td><td>主题色索引写入 <code>settings.json</code>（新增 <code>ThemeColor</code> 字段，旧文件缺失回退默认橙）；启动时读取并应用。</td></tr>
+      <tr><td class="k">默认</td><td>火焰橙 <code>#FF6B35</code>，保持 PotPlayer 风格不变。</td></tr>
+    </table>
+  </div>
+
+  <h2><span class="num">03</span>多语言：默认跟随系统 + 9 种语言</h2>
+  <div class="card">
+    <div class="langbar">
+      <label for="langSel">界面语言：</label>
+      <select id="langSel" onchange="setLang(this.value)">
+        <option value="auto">跟随系统（默认）</option>
+        <option value="zh-CN">简体中文</option>
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+        <option value="fr">Français</option>
+        <option value="es">Español</option>
+        <option value="ar">العربية（阿拉伯文）</option>
+        <option value="ja">日本語</option>
+        <option value="ko">한국어</option>
+        <option value="zh-TW">繁體中文</option>
+      </select>
+      <span class="lang-note" id="langNote">当前：跟随系统 → 简体中文</span>
+    </div>
+    <div class="mock">
+      <div class="mock-title"><span class="mock-win"></span><span id="mTitle">FlyFire 飞火 DLAN 播放器</span><span style="margin-left:auto" id="mVer">Ver：0.0.32</span></div>
+      <div class="mock-cols" id="mockCols">
+        <div><div class="mock-h" id="mDev">局域网设备</div><div class="mock-row on" id="mDev1">客厅电视</div><div class="mock-row" id="mDev2">书房盒子</div></div>
+        <div><div class="mock-play" id="mPlay">▶ 播放区</div></div>
+        <div><div class="mock-h" id="mShare">共享内容</div><div class="mock-row">电影A.mkv</div><div class="mock-row">剧集B.mp4</div></div>
+      </div>
+      <div class="mock-status" id="mStatus">发现 2 台设备（2 台可浏览共享） · 单击暂停/继续 · 双击全屏</div>
+    </div>
+    <div class="tip" id="rtlTip">切换阿拉伯文时，整个界面镜像为 RTL（从右到左）：设备栏移到右侧、文字右对齐、箭头方向反转。这是 WPF 标准做法（<code>FlowDirection=RightToLeft</code>）。</div>
+  </div>
+
+  <h2><span class="num">04</span>本地化实现要点</h2>
+  <div class="card">
+    <table class="cfg">
+      <tr><td class="k">资源组织</td><td>每种语言一个 <code>Lang/&lt;代码&gt;.xaml</code> 资源字典（Key → 译文），如 <code>Lang/zh-CN.xaml</code>、<code>Lang/en.xaml</code>…；运行时替换 <code>Application.Resources.MergedDictionaries</code> 中的语言字典，界面用 <code>{DynamicResource Key}</code> 绑定，切换即时生效。</td></tr>
+      <tr><td class="k">工作量</td><td>现有界面文案全部硬编码在 XAML（主窗口/设置/关于）与 VM 状态文本中，需逐条提取为资源键；约 <b>150+ 条文案 × 9 语言</b>。说明书 HTML 是否同步多语言见下方拍板点。</td></tr>
+      <tr><td class="k">跟随系统</td><td>默认 <code>auto</code>：读 <code>CultureInfo.CurrentUICulture</code>，命中支持语言则用之，否则回退简体中文；用户在设置页手动选择后写 <code>settings.json</code> 覆盖。</td></tr>
+      <tr><td class="k">阿拉伯文 RTL</td><td>设置 <code>FlowDirection=RightToLeft</code> 并统一字体（Segoe UI 支持阿拉伯字形）；<b>布局会整体镜像</b>，需逐一检查图标方向、进度条、菜单弹出方向。</td></tr>
+      <tr><td class="k">设置页入口</td><td>设置窗口新增「外观」标签页，放主题色 15 色色板 + 界面语言下拉；工具栏右侧的主题/帮助只做快捷入口。</td></tr>
+    </table>
+  </div>
+
+  <div class="warn" style="margin-top:24px;"><b>这是设计预览，未改任何正式代码。</b>请确认后说「开始编码」，我再落地并升版（拟 0.0.32/0.0.33 两次或合并一次）。</div>
+</div>
+
+<script>
+  const COLORS=[
+    ['火焰橙','#FF6B35'],['中国红','#E5484D'],['樱桃粉','#F2557A'],['紫罗兰','#A855F7'],['靛蓝','#6366F1'],
+    ['蔚蓝','#3B82F6'],['天青','#0EA5E9'],['青碧','#06B6D4'],['翡翠绿','#10B981'],['青柠','#84CC16'],
+    ['琥珀黄','#F59E0B'],['金橙','#FB923C'],['薄荷','#2DD4BF'],['玫红','#EC4899'],['石墨白','#D4D4D4']
+  ];
+  let sel=0;
+  const sw=document.getElementById('swatches');
+  COLORS.forEach((c,i)=>{
+    const d=document.createElement('div');
+    d.className='sw'+(i===0?' sel':'');
+    d.style.background=c[1];
+    d.innerHTML='<span class="nm">'+c[0]+'</span>';
+    d.onclick=()=>choose(i);
+    sw.appendChild(d);
+  });
+  function hexToRgb(h){return [parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];}
+  function choose(i){
+    sel=i;
+    const [name,hex]=COLORS[i];
+    document.documentElement.style.setProperty('--accent',hex);
+    const [r,g,b]=hexToRgb(hex);
+    document.documentElement.style.setProperty('--accent-dim',`rgb(${Math.round(r*.48)},${Math.round(g*.48)},${Math.round(b*.48)})`);
+    document.documentElement.style.setProperty('--accent-hover',`rgba(${r},${g},${b},.14)`);
+    document.getElementById('curHex').textContent=hex;
+    document.getElementById('curName').textContent=name;
+    document.querySelectorAll('.sw').forEach((e,j)=>e.className='sw'+(j===i?' sel':''));
+  }
+  function toggle(id,ev){
+    ev.stopPropagation();
+    const p=document.getElementById(id);
+    const willOpen=!p.classList.contains('open');
+    document.querySelectorAll('.pop').forEach(x=>x.classList.remove('open'));
+    if(willOpen)p.classList.add('open');
+  }
+  document.addEventListener('click',()=>document.querySelectorAll('.pop').forEach(x=>x.classList.remove('open')));
+
+  const LANGS={
+    'zh-CN':{title:'FlyFire 飞火 DLAN 播放器',dev:'局域网设备',share:'共享内容',play:'▶ 播放区',status:'发现 2 台设备（2 台可浏览共享） · 单击暂停/继续 · 双击全屏',note:'当前：简体中文',rtl:false},
+    'en':{title:'FlyFire DLAN Player',dev:'LAN Devices',share:'Shared Content',play:'▶ Playback',status:'2 devices found (2 with shares) · Click to pause/resume · Double-click for fullscreen',note:'当前：English',rtl:false},
+    'de':{title:'FlyFire DLAN Player',dev:'LAN-Geräte',share:'Freigaben',play:'▶ Wiedergabe',status:'2 Geräte gefunden · Klick: Pause/Fortsetzen · Doppelklick: Vollbild',note:'当前：Deutsch',rtl:false},
+    'fr':{title:'FlyFire DLAN Player',dev:'Appareils LAN',share:'Contenus partagés',play:'▶ Lecture',status:'2 appareils détectés · Clic : pause/reprise · Double-clic : plein écran',note:'当前：Français',rtl:false},
+    'es':{title:'FlyFire DLAN Player',dev:'Dispositivos LAN',share:'Contenidos compartidos',play:'▶ Reproducción',status:'2 dispositivos encontrados · Clic: pausa/reanudar · Doble clic: pantalla completa',note:'当前：Español',rtl:false},
+    'ar':{title:'FlyFire مشغل DLAN',dev:'أجهزة الشبكة',share:'المحتوى المشترك',play:'▶ التشغيل',status:'تم العثور على جهازين · انقر للإيقاف المؤقت · انقر مرتين لملء الشاشة',note:'当前：العربية（阿拉伯文）',rtl:true},
+    'ja':{title:'FlyFire DLAN プレーヤー',dev:'LAN デバイス',share:'共有コンテンツ',play:'▶ 再生',status:'2 台のデバイスを検出 · クリックで一時停止 · ダブルクリックで全画面',note:'当前：日本語',rtl:false},
+    'ko':{title:'FlyFire DLAN 플레이어',dev:'LAN 장치',share:'공유 콘텐츠',play:'▶ 재생',status:'장치 2대 검색됨 · 클릭: 일시정지 · 더블클릭: 전체화면',note:'当前：한국어',rtl:false},
+    'zh-TW':{title:'FlyFire 飛火 DLAN 播放器',dev:'區域網路裝置',share:'共享內容',play:'▶ 播放區',status:'發現 2 台裝置 · 單擊暫停/繼續 · 雙擊全螢幕',note:'当前：繁體中文',rtl:false}
+  };
+  function setLang(v){
+    let code=v;
+    if(v==='auto'){
+      const sys=(navigator.language||'zh-CN').toLowerCase();
+      code=LANGS[sys]?sys:(sys.startsWith('zh')?'zh-CN':'en');
+    }
+    const L=LANGS[code]||LANGS['zh-CN'];
+    document.getElementById('mTitle').textContent=L.title;
+    document.getElementById('mDev').textContent=L.dev;
+    document.getElementById('mShare').textContent=L.share;
+    document.getElementById('mPlay').textContent=L.play;
+    document.getElementById('mStatus').textContent=L.status;
+    document.getElementById('mockCols').className='mock-cols'+(L.rtl?' rtl':'');
+    document.getElementById('rtlTip').style.display=L.rtl?'block':'none';
+    document.getElementById('langNote').textContent=(v==='auto'?'跟随系统 → ':'')+L.note;
+  }
+  choose(0);
+  setLang('auto');
+</script>
+</body>
+</html>

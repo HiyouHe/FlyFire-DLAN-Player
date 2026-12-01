@@ -80,6 +80,18 @@ public sealed class SettingsService : ISettingsService
         set => data.PlayMode = value;
     }
 
+    public int ThemeColor
+    {
+        get => data.ThemeColor;
+        set => data.ThemeColor = value;
+    }
+
+    public string Language
+    {
+        get => data.Language;
+        set => data.Language = value;
+    }
+
     public void Save()
     {
         try
@@ -138,5 +150,7 @@ public sealed class SettingsService : ISettingsService
         public bool SubtitlePositionTop { get; set; } = false;
         public bool SubtitleShowPartial { get; set; } = true;
         public int PlayMode { get; set; } = 0;
+        public int ThemeColor { get; set; } = 0;
+        public string Language { get; set; } = "auto";
     }
 }

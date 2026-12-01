@@ -23,24 +23,24 @@
                     BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,0,1"
                     MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
                 <Grid Margin="12,0">
-                    <TextBlock Text="关于 FlyFire" VerticalAlignment="Center"
+                    <TextBlock Text="{DynamicResource About}" VerticalAlignment="Center"
                                Foreground="{StaticResource TextBrush}"/>
                     <Button Style="{StaticResource ControlButton}" Content="×"
                             HorizontalAlignment="Right" Click="Close_Click"/>
                 </Grid>
             </Border>
             <StackPanel Grid.Row="1" Margin="28,24">
-                <TextBlock Text="FlyFire 飞火 DLAN 播放器" FontSize="18"
-                           Foreground="{StaticResource AccentBrush}" Margin="0,0,0,12"/>
+                <TextBlock Text="{DynamicResource AppTitle}" FontSize="18"
+                           Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,12"/>
                 <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="0,0,0,8"/>
-                <TextBlock Text="Windows 桌面端局域网共享浏览与本地播放双模播放器"
+                <TextBlock Text="{DynamicResource AboutDesc}"
                            TextWrapping="Wrap" Margin="0,0,0,16"
                            Foreground="{StaticResource Text2Brush}"/>
-                <TextBlock Text="许可证：GPLv3" Margin="0,0,0,8"/>
-                <TextBlock Text="第三方组件：libVLC 运行时（内含 FFmpeg 解码）、Vosk 语音识别、NAudio 音频捕获"
+                <TextBlock Text="{DynamicResource LicenseGpl}" Margin="0,0,0,8"/>
+                <TextBlock Text="{DynamicResource ThirdParty}"
                            TextWrapping="Wrap" Margin="0,0,0,20"
                            Foreground="{StaticResource Text2Brush}"/>
-                <Button Style="{StaticResource PrimaryToolButton}" Content="关闭"
+                <Button Style="{StaticResource PrimaryToolButton}" Content="{DynamicResource Close}"
                         HorizontalAlignment="Right" Click="Close_Click"/>
             </StackPanel>
         </Grid>

@@ -50,10 +50,12 @@ mkdir -p "$OUT"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp "$ROOT/README.md" "$OUT/README.md"
 
-# 欢迎页是静态 HTML，发布时把版本文本同步为本次发布版本
-if [ -f "$OUT/Welcome.htm" ]; then
-  sed -i -E "s/(Ver：)[0-9]+\.[0-9]+\.[0-9]+/\1$VERSION/g" "$OUT/Welcome.htm"
-fi
+# 静态 HTML（欢迎页/说明书）发布时把版本文本同步为本次发布版本
+for page in Welcome.htm Help.htm; do
+  if [ -f "$OUT/$page" ]; then
+    sed -i -E "s/(Ver：)[0-9]+\.[0-9]+\.[0-9]+/\1$VERSION/g" "$OUT/$page"
+  fi
+done
 
 echo "Published to: $OUT"
 echo "Existing versions:"

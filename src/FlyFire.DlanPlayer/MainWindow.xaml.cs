@@ -307,6 +307,10 @@ public partial class MainWindow : Window
 
     private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.CurrentFlowDirection))
+        {
+            FlowDirection = viewModel?.CurrentFlowDirection ?? FlowDirection.LeftToRight;
+        }
         if (e.PropertyName == nameof(MainViewModel.IsFullscreen))
         {
             var fullscreen = viewModel?.IsFullscreen == true;
@@ -466,6 +470,55 @@ public partial class MainWindow : Window
             btn.ContextMenu.PlacementTarget = btn;
             btn.ContextMenu.IsOpen = true;
         }
+    }
+
+    private void ThemeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || viewModel is null)
+            return;
+
+        var menu = new ContextMenu { PlacementTarget = btn, Background = new SolidColorBrush(Color.FromRgb(34, 34, 34)),
+                                     BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)) };
+        var names = viewModel.ThemeColorNames;
+        var hexes = viewModel.ThemeColorHexes;
+        for (var i = 0; i < names.Count && i < hexes.Count; i++)
+        {
+            var index = i;
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hexes[i]));
+            var item = new MenuItem
+            {
+                IsCheckable = true,
+                IsChecked = index == viewModel.SelectedThemeColorIndex,
+                Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200))
+            };
+            var icon = new Border { Width = 14, Height = 14, Background = brush,
+                                    CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 8, 0) };
+            var panel = new StackPanel { Orientation = Orientation.Horizontal };
+            panel.Children.Add(icon);
+            panel.Children.Add(new TextBlock { Text = names[i] });
+            item.Header = panel;
+            item.Click += (_, _) => viewModel.SetThemeColorCommand.Execute(index);
+            menu.Items.Add(item);
+        }
+        btn.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    private void HelpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || viewModel is null)
+            return;
+
+        var menu = new ContextMenu { PlacementTarget = btn, Background = new SolidColorBrush(Color.FromRgb(34, 34, 34)),
+                                     BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)) };
+        var manualItem = new MenuItem { Header = "使用说明书", Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
+        manualItem.Click += (_, _) => viewModel.OpenHelpCommand.Execute(null);
+        menu.Items.Add(manualItem);
+        var aboutItem = new MenuItem { Header = "关于", Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
+        aboutItem.Click += (_, _) => viewModel.OpenAboutCommand.Execute(null);
+        menu.Items.Add(aboutItem);
+        btn.ContextMenu = menu;
+        menu.IsOpen = true;
     }
 
     private void RateItem_Click(object sender, RoutedEventArgs e)

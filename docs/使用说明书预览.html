@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>FlyFire 飞火 DLAN 播放器 · 使用说明书</title>
+<style>
+  /* 目标载体为 WPF WebBrowser（IE 内核），避免 flex/grid/渐变/CSS 变量，用表格布局保证兼容 */
+  html, body { margin:0; padding:0; }
+  body { background:#050505; color:#E8E8E8; font-family:"Microsoft YaHei","Segoe UI",sans-serif; font-size:13px; line-height:1.75; }
+  a { color:#FF6B35; text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  table.layout { width:100%; border-collapse:collapse; }
+  td.toc { width:210px; vertical-align:top; background:#0E0E0E; border-right:1px solid #262626; padding:24px 14px; }
+  td.main { vertical-align:top; padding:28px 34px 60px 34px; }
+  .brand { font-size:17px; color:#FF6B35; margin:0 0 4px 0; }
+  .brand-sub { font-size:11px; color:#6A6A6A; margin:0 0 20px 0; }
+  .toc-title { font-size:11px; color:#6A6A6A; letter-spacing:1px; margin:0 0 10px 6px; }
+  .toc a { display:block; padding:6px 10px; color:#9A9A9A; font-size:12px; border-left:2px solid transparent; }
+  .toc a:hover { color:#E8E8E8; background:#171717; border-left-color:#FF6B35; text-decoration:none; }
+  h1 { font-size:24px; font-weight:500; margin:0 0 6px 0; }
+  .lead { color:#9A9A9A; font-size:13px; margin:0 0 8px 0; }
+  .ver { color:#6A6A6A; font-size:11px; margin:0 0 30px 0; }
+  h2 { font-size:16px; font-weight:500; color:#FF6B35; border-bottom:1px solid #262626; padding-bottom:8px; margin:34px 0 14px 0; }
+  h3 { font-size:13px; font-weight:600; color:#D8D8D8; margin:20px 0 8px 0; }
+  p { margin:0 0 10px 0; }
+  ul, ol { margin:0 0 12px 0; padding-left:22px; }
+  li { margin:4px 0; }
+  .note { background:#141414; border-left:3px solid #FF6B35; padding:10px 14px; margin:12px 0; color:#B8B8B8; }
+  .warn { background:#1A1410; border-left:3px solid #C8782E; padding:10px 14px; margin:12px 0; color:#C8B8A8; }
+  code { background:#1A1A1A; color:#FFB27A; padding:1px 5px; font-size:12px; }
+  pre { background:#101010; border:1px solid #262626; padding:12px 14px; overflow:auto; color:#B8D8B8; font-size:12px; line-height:1.6; }
+  table.kv { border-collapse:collapse; margin:10px 0 14px 0; width:100%; max-width:760px; }
+  table.kv td { border:1px solid #262626; padding:7px 11px; vertical-align:top; font-size:12px; }
+  table.kv td.k { width:150px; color:#FFB27A; background:#111; }
+  .footer { margin-top:40px; padding-top:16px; border-top:1px solid #262626; color:#6A6A6A; font-size:11px; }
+</style>
+</head>
+<body>
+<table class="layout"><tr>
+<td class="toc">
+  <p class="brand">FlyFire 飞火</p>
+  <p class="brand-sub">DLAN 播放器 · 使用说明书</p>
+  <p class="toc-title">目录</p>
+  <a href="#s1">1 · 快速开始</a>
+  <a href="#s2">2 · 界面总览</a>
+  <a href="#s3">3 · 设备与共享浏览</a>
+  <a href="#s4">4 · 播放控制</a>
+  <a href="#s5">5 · 播放模式与播放列表</a>
+  <a href="#s6">6 · DLNA 投屏</a>
+  <a href="#s7">7 · 地址栏播放</a>
+  <a href="#s8">8 · AI 字幕</a>
+  <a href="#s9">9 · 设置</a>
+  <a href="#s10">10 · 常见问题</a>
+  <a href="#s11">11 · 关于与许可证</a>
+</td>
+<td class="main">
+
+<h1>FlyFire 飞火 DLAN 播放器</h1>
+<p class="lead">Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。发现局域网共享，点开即播。</p>
+<p class="ver">FlyFire DLAN Player · Ver：0.0.31</p>
+
+<h2 id="s1">1 · 快速开始</h2>
+<ol>
+  <li>双击 <code>FlyFireDlanPlayer.exe</code> 启动，窗口会自动出现在最前面。</li>
+  <li><strong>首次运行</strong>会自动下载播放内核 libVLC 运行时（约 77 MB，内含 FFmpeg 解码）。程序并发探测多个下载源、自动选最快线路并做 SHA256 校验，完成后自动进入主界面。<span class="note" style="display:inline;padding:2px 6px;">无需单独安装 FFmpeg 或 codec。</span></li>
+  <li>进入主界面后，左侧出现同一局域网内的 DLAN 设备，即可开始浏览共享；也可以从工具栏「打开本地文件」直接播放本机视频。</li>
+</ol>
+<div class="warn">若左侧一直发现不了设备，请先确认设备与电脑在<strong>同一网段</strong>，并检查系统防火墙（见第 10 节）。程序内部已对局域网请求禁用系统代理，避免代理把 192.168 网段请求转发出去导致失败。</div>
+
+<h2 id="s2">2 · 界面总览</h2>
+<table class="kv">
+  <tr><td class="k">左栏 · 局域网设备</td><td>发现到的 DLAN 设备。默认只列出<strong>有共享服务</strong>的设备；底部「显示全部设备（N 台）」可展开纯投屏设备（灰显、不可选）。</td></tr>
+  <tr><td class="k">中间 · 查看 / 播放区</td><td>未播放时显示欢迎页或共享目录的海报墙；播放时显示视频画面，单击暂停/继续、双击全屏。</td></tr>
+  <tr><td class="k">右栏 · 共享内容 / 播放列表</td><td>共享目录里的文件列表，或你攒的播放列表；两个面板可手动切换。</td></tr>
+  <tr><td class="k">顶部工具栏 / 地址栏</td><td>本地文件、投屏、AI 字幕、加入列表、播放列表、设置、帮助；下方可输入视频直链或网页地址。</td></tr>
+  <tr><td class="k">底部控制条 / 状态栏</td><td>播放模式、上一条/播放/停止/下一条、进度、音量、倍速、音频输出，以及状态与投屏提示。</td></tr>
+</table>
+
+<h2 id="s3">3 · 设备与共享浏览</h2>
+<h3>发现与筛选</h3>
+<ul>
+  <li>启动后自动通过 SSDP 发现局域网设备，无需手动刷新（也可点左栏的刷新）。</li>
+  <li>默认<strong>只显示提供共享服务</strong>的设备；纯投屏接收端默认隐藏。点底部「显示全部设备（N 台）」展开，再点「收起无共享设备」复原；刷新后开关状态保留。</li>
+</ul>
+<h3>浏览共享目录</h3>
+<ul>
+  <li>点设备即可读取其共享内容，中间显示海报墙、右栏显示文件列表。</li>
+  <li>双击文件夹进入下一级；顶部「← 上级」返回上一级目录。</li>
+  <li>设备、共享列表、海报墙三处都<strong>可以上下滚动</strong>，条目多时不会被裁掉。</li>
+  <li>正在播放时点其他设备，只刷新共享列表、<strong>不会打断当前播放画面</strong>；Browse 海报墙顶部有「▶ 返回播放」可随时回到画面。</li>
+</ul>
+
+<h2 id="s4">4 · 播放控制</h2>
+<table class="kv">
+  <tr><td class="k">播放 / 暂停</td><td>点共享列表或海报墙中的条目开始播放；播放画面单击暂停/继续；空格键同样可播放/暂停。</td></tr>
+  <tr><td class="k">全屏</td><td>双击播放画面进入真全屏（置顶并覆盖任务栏），再双击或按 <code>Esc</code> 还原。仅在真正播放时生效。</td></tr>
+  <tr><td class="k">进度跳转</td><td>直接点进度条任意位置跳到该处，并保持原有播放/暂停状态；投屏中跳转会推一次指令给接收端。</td></tr>
+  <tr><td class="k">上一条 / 下一条</td><td>按当前播放模式（见第 5 节）从当前播放来源取项。</td></tr>
+  <tr><td class="k">音量 / 倍速</td><td>音量滑块；倍速支持 0.5× / 0.75× / 1× / 1.25× / 1.5× / 2×。</td></tr>
+  <tr><td class="k">音频输出</td><td>底部「音频输出」菜单列出 libVLC 枚举的设备，可选系统默认或指定设备。</td></tr>
+  <tr><td class="k">停止</td><td>停止本机播放、清空时间与字幕；投屏中本机停止不影响接收端继续播放。</td></tr>
+</table>
+<p>右上角灰色提示条会显示「单击暂停/继续 · 双击全屏 · Esc 还原」（开启 AI 字幕时自动隐藏，让位给字幕）。</p>
+
+<h2 id="s5">5 · 播放模式与播放列表</h2>
+<h3>播放模式（控制条左侧圆形按钮，点一下切换一种）</h3>
+<ol>
+  <li><strong>列表循环</strong>（默认）：播完自动切到下一条，末尾绕回第一条。</li>
+  <li><strong>顺序播放</strong>：播完切下一条，到末尾停住。</li>
+  <li><strong>单曲循环</strong>：只重复当前这一条；手动上下一条仍可用。</li>
+  <li><strong>随机播放</strong>：随机抽一条，避开当前项。</li>
+</ol>
+<h3>播放列表</h3>
+<ul>
+  <li>共享内容每条旁的「＋」、或工具栏「加入列表」，可把当前媒体加入播放列表；网络播放的媒体也能加入。</li>
+  <li>右栏「播放列表」面板可播放其中任一条、移除单项、清空（<strong>清空需 5 秒内二次确认</strong>，防误触）。</li>
+  <li>增删<strong>自动保存</strong>到 <code>%LOCALAPPDATA%\FlyFire DLAN Player\playlist.json</code>，启动时自动恢复；无需手动保存/加载。工具行显示「自动保存 · N 项」。</li>
+  <li><strong>右栏默认面板</strong>：播放 DLAN 共享内容时显示共享列表，其余场景（启动/本地/网络/播放列表/停止）显示播放列表；点设备浏览目录为例外，仍显示共享内容。手动切换后不再被自动覆盖。</li>
+</ul>
+<div class="note">播放模式只作用于<strong>当前播放来源</strong>：DLAN 共享列表、播放列表、本地单文件、地址栏单条。本地与网络单文件播完会停住，不会跳到历史播放列表。</div>
+
+<h2 id="s6">6 · DLNA 投屏</h2>
+<h3>前提</h3>
+<ul>
+  <li>投屏按钮仅在本机<strong>正在播放</strong>（或已投屏）时可用；本机未播放时按钮灰色，避免把上次内容投出去。</li>
+  <li>点「投屏」会先做约 3 秒快速发现，再列出可投屏设备。</li>
+</ul>
+<h3>投屏策略</h3>
+<ul>
+  <li><strong>起点对齐</strong>：从本机当前播放进度开始（推一次 Seek 并读回校验）。</li>
+  <li>此后由<strong>接收端自行播放</strong>：本机播放/暂停、拖动进度条时各推一次指令，进度<strong>不再自动纠偏</strong>，也不随本机换片/停止而中断。</li>
+  <li>本地文件会自动转为局域网 HTTP 地址推送（渲染端须能访问本机）；投屏时本机保持播放但自动静音，点控制条「本地声音」可手动恢复。</li>
+  <li>投屏中按钮变橙色，点击即<strong>停止投屏</strong>并向接收端发 Stop + 清空当前媒体（设备不支持的步骤自动跳过）。</li>
+</ul>
+<div class="warn">本地文件投屏需要在随机高位端口启动 HTTP 分享（TCP 49152–65535）；若防火墙拦截会失败，需额外放行入站（见第 10 节）。投屏诊断日志写入 <code>%LOCALAPPDATA%\FlyFire DLAN Player\logs\cast.log</code>。</div>
+
+<h2 id="s7">7 · 地址栏播放</h2>
+<ul>
+  <li>顶部地址栏可输入<strong>视频直链</strong>（含 M3U8/HLS、mp4 等），回车或点播放按钮直接播。</li>
+  <li>输入<strong>网页地址</strong>（如 B站等动态站点）时，随包的 <code>tools/yt-dlp.exe</code> 会解析真实流地址并列出候选供你选择；DASH 分离流（视频/音频分开）会自动同步加载音轨，不会无声。</li>
+  <li>地址栏中<strong>三击</strong>可全选整行文字。</li>
+</ul>
+
+<h2 id="s8">8 · AI 字幕</h2>
+<ul>
+  <li>点工具栏「AI 字幕」开启。首次启用会自动下载 Vosk 中文轻量模型（约 42 MB，SHA256 校验）到 <code>%LOCALAPPDATA%\FlyFire DLAN Player\runtime\vosk</code>。</li>
+  <li>通过 WASAPI 环回捕获系统音频，边播边逐句识别，字幕叠加在画面上；字号、显示位置（顶部/底部）、是否显示临时识别结果均可在设置页调整，即时生效。</li>
+  <li>模型可在设置页 AI 字幕标签下载/删除。<strong>不需要时请及时关闭</strong>以节省资源。</li>
+</ul>
+
+<h2 id="s9">9 · 设置</h2>
+<table class="kv">
+  <tr><td class="k">网络</td><td>设备发现窗口、投屏发现时长、DLNA 请求超时、共享每页条数。</td></tr>
+  <tr><td class="k">AI 字幕</td><td>字号、显示位置、临时结果显示、模型下载/删除。</td></tr>
+  <tr><td class="k">播放</td><td>播放模式、倍速等偏好；显示缓存占用并可一键清理。</td></tr>
+  <tr><td class="k">关于</td><td>版本信息、许可证与第三方组件。</td></tr>
+</table>
+<p>所有设置持久化到 <code>%LOCALAPPDATA%\FlyFire DLAN Player\settings.json</code>。</p>
+
+<h2 id="s10">10 · 常见问题</h2>
+<h3>发现不到局域网设备</h3>
+<ul>
+  <li>确认设备与电脑在同一网段、设备共享服务已开启。</li>
+  <li>放行 UDP 1900（SSDP 发现）与到设备的 HTTP/SOAP 连接：</li>
+</ul>
+<pre>New-NetFirewallRule -DisplayName "FlyFire - 允许局域网设备响应 (192.168/16)" `
+  -Direction Inbound -Action Allow -Protocol UDP -RemoteAddress 192.168.0.0/16 -Profile Any
+New-NetFirewallRule -DisplayName "FlyFire - 允许访问局域网设备 (192.168/16)" `
+  -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress 192.168.0.0/16 -Profile Any</pre>
+<h3>本地文件投屏失败</h3>
+<p>放行入站 TCP 高位端口：</p>
+<pre>New-NetFirewallRule -DisplayName "FlyFire - 本地文件投屏 HTTP 分享" `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 49152-65535 -RemoteAddress 192.168.0.0/16 -Profile Private</pre>
+<h3>投屏后接收端没停 / 进度异常</h3>
+<p>查看 <code>cast.log</code>：程序会读回接收端真实传输状态，对「假 OK」补发停止；日志记录了每次指令与读回结果。</p>
+<h3>点播放没有画面</h3>
+<p>确认 libVLC 运行时下载完成；首次运行需联网下载约 77 MB，下载页会显示进度，完成后自动进入主界面。</p>
+
+<h2 id="s11">11 · 关于与许可证</h2>
+<p><strong>FlyFire 飞火 DLAN 播放器</strong> · Ver：0.0.31</p>
+<p>许可证：<strong>GPLv3</strong>。第三方组件：libVLC 运行时（内含 FFmpeg 解码）、Vosk 语音识别、NAudio 音频捕获、LibVLCSharp、CommunityToolkit.Mvvm、Microsoft.Extensions.DependencyInjection。</p>
+<p class="footer">本说明书随程序一同发布，可离线查看。文档内容对应 Ver：0.0.31。</p>
+
+</td></tr></table>
+</body>
+</html>

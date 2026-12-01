@@ -33,5 +33,11 @@ public interface ISettingsService
     /// <summary>播放模式枚举值：0=列表循环 1=顺序 2=单曲循环 3=随机。</summary>
     int PlayMode { get; set; }
 
+    /// <summary>主题色索引（0-14）。</summary>
+    int ThemeColor { get; set; }
+
+    /// <summary>界面语言代码；auto=跟随系统。</summary>
+    string Language { get; set; }
+
     void Save();
 }

@@ -38,10 +38,37 @@
             </Border>
 
             <TabControl Grid.Row="1" Margin="16,12,16,0">
-                <TabItem Header="播放与解码">
+                <TabItem Header="{DynamicResource TabAppearance}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                            <TextBlock Text="解码模式" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="{DynamicResource UiLanguage}" Foreground="{DynamicResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="LanguageCombo" Margin="0,0,0,6"
+                                      ItemsSource="{Binding LanguageCodes}"
+                                      SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Converter={StaticResource LangNameConverter}}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="默认跟随系统；切换后立即生效。" FontSize="11" Foreground="#7A7A7A"
+                                       TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="{DynamicResource ThemeColor}" Foreground="{DynamicResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="ThemeCombo" Margin="0,0,0,6"
+                                      ItemsSource="{Binding ThemeColorNames}"
+                                      SelectedIndex="{Binding SelectedThemeColorIndex, Mode=TwoWay}"/>
+                            <TextBlock Text="选择后即时应用到全界面。" FontSize="11" Foreground="#7A7A7A"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Header="{DynamicResource TabPlayDecode}">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                            <TextBlock Text="{DynamicResource DecodeMode}" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <ComboBox x:Name="DecodeModeCombo" Margin="0,0,0,4"
                                       ItemsSource="{Binding DecodeModes}"
@@ -75,7 +102,7 @@
                             <TextBlock Text="自动由 libVLC 选择；软解兼容性最好，硬解占用更低。"
                                        FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,0,0,16"/>
 
-                            <TextBlock Text="显卡 / 解码器" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="显卡 / 解码器" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <ComboBox x:Name="GpuCombo" Margin="0,0,0,4"
                                       SelectedIndex="{Binding SelectedGpuComboIndex, Mode=TwoWay}">
@@ -94,31 +121,31 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-                <TabItem Header="网络">
+                <TabItem Header="{DynamicResource TabNetwork}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                            <TextBlock Text="设备发现窗口（秒）" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="设备发现窗口（秒）" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <TextBox x:Name="DiscoveryWindowBox" Width="120" HorizontalAlignment="Left"
                                      Text="{Binding DiscoveryWindowSeconds, UpdateSourceTrigger=PropertyChanged}"/>
                             <TextBlock Text="SSDP 搜索持续时长，越大越容易发现慢响应设备，但刷新更慢（2–30）。"
                                        FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
 
-                            <TextBlock Text="投屏设备快速发现（秒）" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="投屏设备快速发现（秒）" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <TextBox x:Name="CastDiscoveryBox" Width="120" HorizontalAlignment="Left"
                                      Text="{Binding CastDiscoverySeconds, UpdateSourceTrigger=PropertyChanged}"/>
                             <TextBlock Text="点击投屏按钮时的短窗口发现时长（1–15）。"
                                        FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
 
-                            <TextBlock Text="DLNA 请求超时（秒）" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="DLNA 请求超时（秒）" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <TextBox x:Name="SoapTimeoutBox" Width="120" HorizontalAlignment="Left"
                                      Text="{Binding SoapTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}"/>
                             <TextBlock Text="共享浏览与投屏控制的 SOAP 请求超时（3–60）。"
                                        FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
 
-                            <TextBlock Text="共享列表每页条数" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="共享列表每页条数" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <TextBox x:Name="BrowsePageSizeBox" Width="120" HorizontalAlignment="Left"
                                      Text="{Binding BrowsePageSize, UpdateSourceTrigger=PropertyChanged}"/>
@@ -132,15 +159,15 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-                <TabItem Header="AI 字幕">
+                <TabItem Header="{DynamicResource TabSubtitle}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
                             <TextBlock Text="本地 AI 字幕：Vosk 中文轻量模型，随播放逐句实时识别。"
                                        Margin="0,0,0,8" TextWrapping="Wrap"/>
                             <TextBlock Text="{Binding SubtitleStatus}" Margin="0,0,0,12"
-                                       Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap"/>
+                                       Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap"/>
 
-                            <TextBlock Text="字幕字号" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="字幕字号" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <TextBox Width="120" HorizontalAlignment="Left"
                                      Text="{Binding SubtitleFontSize, UpdateSourceTrigger=PropertyChanged}"/>
@@ -157,7 +184,7 @@
                                     Command="{Binding ApplySubtitleSettingsCommand}" HorizontalAlignment="Left"
                                     Margin="0,0,0,16"/>
 
-                            <TextBlock Text="字幕模型" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="字幕模型" Foreground="{DynamicResource AccentBrush}"
                                        Margin="0,0,0,6" FontWeight="SemiBold"/>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                 <Button Style="{StaticResource ToolButton}" Content="下载 / 重新下载模型"
@@ -170,16 +197,16 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
-                <TabItem Header="缓存">
+                <TabItem Header="{DynamicResource TabCache}">
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
                         <TextBlock Text="缓存与临时文件" Margin="0,0,0,6"/>
-                        <TextBlock Text="{Binding CacheSizeText}" Foreground="{StaticResource AccentBrush}"
+                        <TextBlock Text="{Binding CacheSizeText}" Foreground="{DynamicResource AccentBrush}"
                                    FontSize="16" Margin="0,0,0,16"/>
                         <Button Style="{StaticResource PrimaryToolButton}" Content="一键清理缓存"
                                 Command="{Binding ClearCacheCommand}" HorizontalAlignment="Left"/>
                     </StackPanel>
                 </TabItem>
-                <TabItem Header="组件">
+                <TabItem Header="{DynamicResource TabComponents}">
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
                         <TextBlock Text="播放内核：libVLC 运行时（内含 FFmpeg 解码）" Margin="0,0,0,8"/>
                         <TextBlock Text="{Binding RuntimePath}" TextWrapping="Wrap" Margin="0,0,0,12"/>
@@ -187,20 +214,20 @@
                                 Command="{Binding RetryDownloadCommand}" HorizontalAlignment="Left"/>
                     </StackPanel>
                 </TabItem>
-                <TabItem Header="关于">
+                <TabItem Header="{DynamicResource TabAbout}">
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                        <TextBlock Text="FlyFire 飞火 DLAN 播放器" FontSize="16"
-                                   Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource AppTitle}" FontSize="16"
+                                   Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8"/>
                         <TextBlock Text="{Binding VersionText}" Margin="0,0,0,8"/>
-                        <TextBlock Text="许可证：GPLv3" Margin="0,0,0,8"/>
-                        <TextBlock Text="第三方组件：libVLC 运行时（内含 FFmpeg 解码）、Vosk、NAudio"
+                        <TextBlock Text="{DynamicResource LicenseGpl}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{DynamicResource ThirdParty}"
                                    TextWrapping="Wrap"/>
                     </StackPanel>
                 </TabItem>
             </TabControl>
 
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="16,14">
-                <Button Style="{StaticResource ToolButton}" Content="关闭" Click="Close_Click"/>
+                <Button Style="{StaticResource ToolButton}" Content="{DynamicResource Close}" Click="Close_Click"/>
             </StackPanel>
         </Grid>
     </Border>

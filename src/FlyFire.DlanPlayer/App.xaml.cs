@@ -43,6 +43,8 @@ public partial class App : Application
         collection.AddSingleton<IMediaSliceService, MediaSliceService>();
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
         collection.AddSingleton<IPlaylistService, PlaylistService>();
+        collection.AddSingleton<ILocalizationService, LocalizationService>();
+        collection.AddSingleton<ThemeColorService>();
         collection.AddSingleton<MainViewModel>();
 
         services = collection.BuildServiceProvider();
@@ -59,6 +61,12 @@ public partial class App : Application
             var about = new AboutWindow(main);
             about.Owner = MainWindow;
             about.ShowDialog();
+        };
+        main.HelpRequested += () =>
+        {
+            var help = new HelpWindow();
+            help.Owner = MainWindow;
+            help.Show();
         };
 
         MainWindow = new MainWindow { DataContext = main };

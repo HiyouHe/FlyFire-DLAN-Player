@@ -25,6 +25,8 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IMediaSliceService mediaSliceService;
     private readonly IUrlMediaService urlMediaService;
     private readonly IPlaylistService playlistService;
+    private readonly ILocalizationService localizationService;
+    private readonly ThemeColorService themeColorService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
     private readonly Random shuffleRandom = new();
@@ -59,7 +61,9 @@ public sealed partial class MainViewModel : ObservableObject
         ILocalMediaShareService localMediaShare,
         IMediaSliceService mediaSliceService,
         IUrlMediaService urlMediaService,
-        IPlaylistService playlistService)
+        IPlaylistService playlistService,
+        ILocalizationService localizationService,
+        ThemeColorService themeColorService)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
@@ -75,6 +79,21 @@ public sealed partial class MainViewModel : ObservableObject
         this.mediaSliceService = mediaSliceService;
         this.urlMediaService = urlMediaService;
         this.playlistService = playlistService;
+        this.localizationService = localizationService;
+        this.themeColorService = themeColorService;
+
+        // 外观：语言与主题色从设置恢复（订阅放在赋值前，确保首次切换也能刷新）
+        localizationService.LanguageChanged += () =>
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                RefreshLocalizedTexts();
+            else
+                dispatcher.BeginInvoke(RefreshLocalizedTexts);
+        };
+        themeColorService.Restore();
+        SelectedThemeColorIndex = themeColorService.SelectedIndex;
+        SelectedLanguage = settingsService.Language; // 触发 OnSelectedLanguageChanged → ApplyLanguage
 
         GpuAdapters = gpuService.GetAdapters();
         selectedDecodeMode = NormalizeDecodeMode(settingsService.DecodeMode);
@@ -194,7 +213,7 @@ public sealed partial class MainViewModel : ObservableObject
             LengthSeconds = 0;
             PlaybackRate = 1f;
             SetScene(AppScene.Browse);
-            StatusText = "播放已停止，缓存已释放";
+            StatusText = L("StatusStopped");
         });
         PreviousCommand = new RelayCommand(Previous);
         NextCommand = new RelayCommand(Next);
@@ -224,6 +243,8 @@ public sealed partial class MainViewModel : ObservableObject
         AddToPlaylistCommand = new RelayCommand<MediaItem>(AddToPlaylist);
         RemoveFromPlaylistCommand = new RelayCommand<MediaItem>(RemoveFromPlaylist);
         ClearPlaylistCommand = new RelayCommand(ClearPlaylist);
+        OpenHelpCommand = new RelayCommand(() => HelpRequested?.Invoke());
+        SetThemeColorCommand = new RelayCommand<int>(SetThemeColor);
 
         SetScene(AppScene.Download);
         SetDefaultRightPanel();
@@ -238,11 +259,11 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasHiddenDevices => HiddenDeviceCount > 0;
     public bool IsDeviceListEmpty => !DisplayDevices.Any();
     public string ShowAllDevicesText => ShowAllDevices
-        ? "收起无共享设备"
-        : $"显示全部设备（{HiddenDeviceCount} 台）";
+        ? L("HideNoShare")
+        : L("ShowAllDevices", HiddenDeviceCount);
     public string EmptyDeviceHintText => ShowAllDevices
-        ? "未发现设备，请检查网络或设备共享服务"
-        : "未发现可浏览共享的设备\n点下方按钮查看全部设备";
+        ? L("EmptyDeviceAuto")
+        : L("EmptyDeviceFiltered");
 
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
     public ObservableCollection<MediaItem> PlaylistItems { get; } = [];
@@ -321,18 +342,18 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private PlayMode playMode = PlayMode.ListLoop;
     public string PlayModeText => PlayMode switch
     {
-        PlayMode.ListLoop => "列表循环",
-        PlayMode.Sequential => "顺序播放",
-        PlayMode.SingleLoop => "单曲循环",
-        PlayMode.Shuffle => "随机播放",
-        _ => "列表循环"
+        PlayMode.ListLoop => L("ModeListLoop"),
+        PlayMode.Sequential => L("ModeSequential"),
+        PlayMode.SingleLoop => L("ModeSingleLoop"),
+        PlayMode.Shuffle => L("ModeShuffle"),
+        _ => L("ModeListLoop")
     };
     /// <summary>供 XAML DataTrigger 切换模式图标（避免枚举与字符串转换的歧义）。</summary>
     public string PlayModeKey => PlayMode.ToString();
-    public string PlayModeToolTip => $"播放模式：{PlayModeText}（点击切换）";
+    public string PlayModeToolTip => L("PlayModeTip", PlayModeText);
     public bool IsPlaylistEmpty => PlaylistItems.Count == 0;
-    public string PlaylistAutoSaveText => $"自动保存 · {PlaylistItems.Count} 项";
-    public string ClearButtonText => IsClearConfirming ? "确认清空？" : "清空";
+    public string PlaylistAutoSaveText => L("AutoSave", PlaylistItems.Count);
+    public string ClearButtonText => IsClearConfirming ? L("ConfirmClear") : L("ClearPlaylist");
     [ObservableProperty] private bool isClearConfirming;
 
     partial void OnIsClearConfirmingChanged(bool value) => OnPropertyChanged(nameof(ClearButtonText));
@@ -357,12 +378,12 @@ public sealed partial class MainViewModel : ObservableObject
         var browsable = Devices.Count(d => d.CanBrowseShares);
         var hidden = total - browsable;
         DeviceStatusText = total == 0
-            ? "未发现设备，请检查网络或设备共享服务"
+            ? L("EmptyDeviceAuto")
             : browsable == 0
-                ? $"发现 {total} 台设备，均未提供共享服务"
+                ? L("DeviceStatusNoShare", total)
                 : ShowAllDevices
-                    ? $"发现 {total} 台设备（{browsable} 台可浏览共享）"
-                    : $"发现 {total} 台设备（{browsable} 台可浏览共享，{hidden} 台已隐藏）";
+                    ? L("DeviceStatusPlain", total, browsable)
+                    : L("DeviceStatusHidden", total, browsable, hidden);
     }
 
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
@@ -416,10 +437,10 @@ public sealed partial class MainViewModel : ObservableObject
     public double SeekMaximum => LengthSeconds > 0 ? LengthSeconds : 1;
 
     /// <summary>投屏时本地静音开关文案：当前静音则点一下恢复声音。</summary>
-    public string LocalSoundButtonText => IsLocalMuted ? "本地声音" : "本地静音";
+    public string LocalSoundButtonText => IsLocalMuted ? L("LocalSound") : L("LocalMute");
 
     /// <summary>投屏按钮文字：投屏中显示「停止投屏」（点击直接停止），否则「投屏」（点击弹设备菜单）。</summary>
-    public string CastButtonText => IsCasting ? "停止投屏" : "投屏";
+    public string CastButtonText => IsCasting ? L("StopCast") : L("Cast");
 
     /// <summary>
     /// 投屏按钮/菜单是否可用：投屏中始终可用（可停止/切换）；否则仅本机处于播放或全屏场景、
@@ -433,10 +454,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>投屏按钮提示：不可用时说明原因，可用时说明操作。</summary>
     public string CastButtonToolTip => IsCasting
-        ? "点击直接停止投屏并清空接收端画面"
+        ? L("CastTipCasting")
         : CanCast
-            ? "点击选择设备投屏（从本机当前进度开始）"
-            : "请先播放本地文件或设备共享内容，再投屏";
+            ? L("CastTipReady")
+            : L("CastTipNoPlay");
 
     private static string FormatTime(long seconds)
     {
@@ -533,10 +554,70 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand<MediaItem> AddToPlaylistCommand { get; }
     public IRelayCommand<MediaItem> RemoveFromPlaylistCommand { get; }
     public IRelayCommand ClearPlaylistCommand { get; }
+    public IRelayCommand OpenHelpCommand { get; }
+    public IRelayCommand<int> SetThemeColorCommand { get; }
 
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
+    public event Action? HelpRequested;
     public event Action? PlaybackReady;
+
+    // —— 外观：主题色与界面语言 ——
+    public IReadOnlyList<string> ThemeColorNames => themeColorService.Names;
+    public IReadOnlyList<string> ThemeColorHexes =>
+        ["#FF6B35", "#E5484D", "#F2557A", "#A855F7", "#6366F1", "#3B82F6", "#0EA5E9",
+         "#06B6D4", "#10B981", "#84CC16", "#F59E0B", "#FB923C", "#2DD4BF", "#EC4899", "#D4D4D4"];
+    public IReadOnlyList<string> LanguageCodes => localizationService.SupportedLanguages;
+
+    [ObservableProperty] private int selectedThemeColorIndex;
+    [ObservableProperty] private string selectedLanguage = "auto";
+
+    public string SelectedLanguageDisplay => localizationService.GetDisplayName(SelectedLanguage);
+    public bool IsRightToLeft => localizationService.IsRightToLeft;
+    public System.Windows.FlowDirection CurrentFlowDirection =>
+        IsRightToLeft ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+    public string LanguageToolTip => L("UiLanguage");
+
+    /// <summary>本地化文案快捷入口（VM 动态文案复用）。</summary>
+    private string L(string key, params object[] args) => localizationService.Get(key, args);
+
+    private void ApplyLanguage()
+    {
+        localizationService.SetLanguage(SelectedLanguage);
+        OnPropertyChanged(nameof(IsRightToLeft));
+        OnPropertyChanged(nameof(CurrentFlowDirection));
+        OnPropertyChanged(nameof(SelectedLanguageDisplay));
+    }
+
+    private void SetThemeColor(int index) => SelectedThemeColorIndex = index;
+
+    /// <summary>语言切换后重算所有由 VM 提供的动态文案。</summary>
+    private void RefreshLocalizedTexts()
+    {
+        OnPropertyChanged(nameof(ShowAllDevicesText));
+        OnPropertyChanged(nameof(EmptyDeviceHintText));
+        OnPropertyChanged(nameof(DeviceStatusText));
+        OnPropertyChanged(nameof(PlayModeToolTip));
+        OnPropertyChanged(nameof(CastButtonToolTip));
+        OnPropertyChanged(nameof(SubtitleStatus));
+        OnPropertyChanged(nameof(PlaylistAutoSaveText));
+        OnPropertyChanged(nameof(ClearButtonText));
+        OnPropertyChanged(nameof(LocalSoundButtonText));
+        OnPropertyChanged(nameof(PlayModeText));
+        OnPropertyChanged(nameof(TitleContext));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(CastStatusText));
+        UpdateDeviceStatusText();
+    }
+
+    partial void OnSelectedThemeColorIndexChanged(int value) => themeColorService.Apply(value);
+    partial void OnSelectedLanguageChanged(string value)
+    {
+        settingsService.Language = value;
+        settingsService.Save();
+        ApplyLanguage();
+        RefreshLocalizedTexts();
+    }
 
     private async Task InitializeAsync()
     {
@@ -546,7 +627,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsBusy = true;
         ErrorText = string.Empty;
         SetScene(AppScene.Download);
-        StatusText = "正在准备播放组件";
+        StatusText = L("StatusPreparing");
         DownloadText = "正在检查 libVLC 运行时…";
 
         var statusProgress = new Progress<string>(message =>
@@ -696,7 +777,7 @@ public sealed partial class MainViewModel : ObservableObject
             currentObjectId = objectId;
             SharePathText = pathText;
             IsShareEmpty = MediaItems.Count == 0;
-            EmptyHintText = IsShareEmpty ? "该目录没有可浏览的共享内容" : string.Empty;
+            EmptyHintText = IsShareEmpty ? L("EmptyShareHint") : string.Empty;
             EnterBrowseScene();
             StatusText = IsShareEmpty ? EmptyHintText : $"{pathText} · 共 {MediaItems.Count} 项";
         }
@@ -704,7 +785,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             MediaItems.Clear();
             IsShareEmpty = true;
-            EmptyHintText = $"读取共享内容失败：{ex.Message}";
+            EmptyHintText = L("StatusReadFail", ex.Message);
             SharePathText = pathText;
             EnterBrowseScene();
             StatusText = EmptyHintText;
@@ -752,7 +833,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!item.IsPlayable)
         {
-            StatusText = "该媒体没有可直接播放的网络地址";
+            StatusText = L("StatusNoPlayableUrl");
             IsPlaybackUnavailable = true;
             return;
         }
@@ -778,7 +859,7 @@ public sealed partial class MainViewModel : ObservableObject
         playbackService.Play(item);
         playbackService.Rate = PlaybackRate;
         SetScene(AppScene.Playing);
-        StatusText = $"正在播放：{item.Name}";
+        StatusText = L("StatusPlaying", item.Name);
     }
 
     private async Task OpenLocalFileAsync()
@@ -859,7 +940,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUrlCandidates));
         // 地址栏播放不影响投屏：接收端继续播放当前内容
         await PlayMediaAsync(item, PlaybackContext.Url);
-        StatusText = $"正在播放网络媒体：{item.Name}";
+        StatusText = L("StatusPlayingNetwork", item.Name);
     }
 
     private void Previous() => PlayAdjacent(-1);
@@ -982,7 +1063,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (PlayMode == PlayMode.ListLoop)
                 _ = PlayMediaAsync(playable[0]);
             else
-                StatusText = "顺序播放：已到列表末尾";
+                StatusText = L("StatusSequentialEnd");
             return;
         }
         _ = PlayMediaAsync(playable[next]);
@@ -993,7 +1074,7 @@ public sealed partial class MainViewModel : ObservableObject
         PlayMode = (PlayMode)(((int)PlayMode + 1) % 4);
         settingsService.PlayMode = (int)PlayMode;
         settingsService.Save();
-        StatusText = $"播放模式已切换：{PlayModeText}";
+        StatusText = L("StatusMode", PlayModeText);
     }
 
     private void AddToPlaylist(MediaItem? item)
@@ -1007,7 +1088,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         PlaylistItems.Add(item);
         playlistService.Save(PlaylistItems);
-        StatusText = $"已加入播放列表：{item.Name}（共 {PlaylistItems.Count} 项）";
+        StatusText = L("StatusAddedPlaylist", item.Name);
     }
 
     private void RemoveFromPlaylist(MediaItem? item)
@@ -1016,7 +1097,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         PlaylistItems.Remove(item);
         playlistService.Save(PlaylistItems);
-        StatusText = $"已从播放列表移除：{item.Name}";
+        StatusText = L("StatusRemovedPlaylist", item.Name);
     }
 
     /// <summary>清空播放列表：两段式确认，第一次点击进入确认态（5 秒自动复位），第二次才清空。</summary>
@@ -1036,7 +1117,7 @@ public sealed partial class MainViewModel : ObservableObject
         ResetClearConfirm();
         PlaylistItems.Clear();
         playlistService.Save(PlaylistItems);
-        StatusText = "播放列表已清空（已自动保存）";
+        StatusText = L("StatusPlaylistCleared");
     }
 
     private void ResetClearConfirm()
@@ -1543,11 +1624,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         TitleContext = value switch
         {
-            AppScene.Download => "· 首次使用",
-            AppScene.Welcome => "· 欢迎使用",
-            AppScene.Fullscreen => string.IsNullOrWhiteSpace(PlayingName) ? "· 全屏" : $"· {PlayingName}",
-            AppScene.Browse => string.IsNullOrWhiteSpace(SharePathText) ? "· 共享" : $"· {SharePathText}",
-            _ => string.IsNullOrWhiteSpace(PlayingName) ? "· 播放中" : $"· {PlayingName}"
+            AppScene.Download => L("FirstUse"),
+            AppScene.Welcome => L("WelcomeUse"),
+            AppScene.Fullscreen => string.IsNullOrWhiteSpace(PlayingName) ? L("FullscreenScene") : $"· {PlayingName}",
+            AppScene.Browse => string.IsNullOrWhiteSpace(SharePathText) ? L("ShareScene") : $"· {SharePathText}",
+            _ => string.IsNullOrWhiteSpace(PlayingName) ? L("PlayingScene") : $"· {PlayingName}"
         };
     }
 }
