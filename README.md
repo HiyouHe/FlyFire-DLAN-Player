@@ -2,7 +2,7 @@
 
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
-- 版本：**0.0.33**（未经许可不得升级到 1.0.0）
+- 版本：**0.0.34**（未经许可不得升级到 1.0.0）
 - 许可证：**GPLv3**（见 `LICENSE`）
 - 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
 
@@ -97,7 +97,7 @@ New-NetFirewallRule -DisplayName "FlyFire - 本地文件投屏 HTTP 分享" `
 按版本号发布运行包，不交付单一 exe。每个版本发布到独立目录 `publish/<版本号>/`，历史版本不会被覆盖：
 
 ```bash
-# 不带参数：读取 csproj 中的 <Version>（当前 0.0.33）
+# 不带参数：读取 csproj 中的 <Version>（当前 0.0.34）
 bash build/publish.sh
 
 # 指定版本号发布

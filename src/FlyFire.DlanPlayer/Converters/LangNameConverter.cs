@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Windows;
 using System.Windows.Data;
 
 namespace FlyFire.DlanPlayer.Converters;
@@ -23,6 +24,11 @@ public sealed class LangNameConverter : IValueConverter
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
     {
         var code = value?.ToString() ?? "auto";
+        if (code == "auto")
+        {
+            var localized = Application.Current?.TryFindResource("FollowSystem") as string;
+            return string.IsNullOrEmpty(localized) ? Names["auto"] : localized;
+        }
         return Names.TryGetValue(code, out var name) ? name : code;
     }
 

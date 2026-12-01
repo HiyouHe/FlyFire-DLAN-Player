@@ -5,6 +5,7 @@
     <Application.Resources>
         <ResourceDictionary>
             <converters:LangNameConverter x:Key="LangNameConverter"/>
+            <converters:DecodeModeNameConverter x:Key="DecodeModeNameConverter"/>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="Themes/Colors.xaml"/>
                 <ResourceDictionary Source="Themes/Buttons.xaml"/>

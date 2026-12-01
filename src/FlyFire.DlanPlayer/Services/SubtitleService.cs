@@ -24,20 +24,22 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
 
     private static readonly (string Url, string Label)[] ModelSources =
     [
-        ("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip", "Vosk 官方（alphacephei）")
+        ("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip", "SubSourceVosk")
     ];
 
     private readonly object gate = new();
     private readonly ISettingsService settings;
+    private readonly ILocalizationService loc;
     private Model? model;
     private VoskRecognizer? recognizer;
     private WasapiLoopbackCapture? capture;
     private string currentText = string.Empty;
     private bool disposed;
 
-    public SubtitleService(ISettingsService settings)
+    public SubtitleService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
+        loc = localization;
     }
 
     public string ModelDirectory => Path.Combine(
@@ -46,7 +48,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
 
     public bool IsModelReady => FindModelPath() is not null;
     public bool IsListening => capture is not null;
-    public string ModelStatus { get; private set; } = "未初始化";
+    public string ModelStatus { get; private set; } = "Not initialized";
 
     public string CurrentText
     {
@@ -63,17 +65,17 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         var modelPath = FindModelPath();
         if (modelPath is not null)
         {
-            ModelStatus = $"模型就绪：{ModelVersion}";
+            ModelStatus = loc.Get("SubModelReady", ModelVersion);
             return true;
         }
 
-        status?.Report("正在下载 AI 字幕中文模型…");
+        status?.Report(loc.Get("SubDownloading"));
         Directory.CreateDirectory(ModelDirectory);
         Exception? lastError = null;
 
         foreach (var source in ModelSources)
         {
-            status?.Report($"正在从 {source.Label} 下载字幕模型…");
+            status?.Report(loc.Get("SubDownloadingFrom", loc.Get(source.Label)));
             var tempZip = Path.Combine(
                 Path.GetTempPath(), $"flyfire-vosk-{Guid.NewGuid():N}.zip");
             try
@@ -85,7 +87,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
 
                 var total = response.Content.Headers.ContentLength ?? 0;
                 if (total > 0 && total < MinimumModelSize)
-                    throw new InvalidDataException($"模型文件大小异常（{total / 1024 / 1024} MB）。");
+                    throw new InvalidDataException(loc.Get("SubSizeAbnormal", total / 1024 / 1024));
 
                 await using (var download = await response.Content.ReadAsStreamAsync(cancellationToken))
                 await using (var target = File.Create(tempZip))
@@ -102,19 +104,19 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
                     }
                 }
 
-                status?.Report("字幕模型下载完成，正在校验…");
+                status?.Report(loc.Get("SubVerifying"));
                 await VerifyAsync(tempZip, cancellationToken);
 
-                status?.Report("字幕模型校验通过，正在解压…");
+                status?.Report(loc.Get("SubExtracting"));
                 ZipFile.ExtractToDirectory(tempZip, ModelDirectory, overwriteFiles: true);
                 File.Delete(tempZip);
 
                 modelPath = FindModelPath();
                 if (modelPath is null)
-                    throw new InvalidDataException("解压完成但未找到 Vosk 模型目录。");
+                    throw new InvalidDataException(loc.Get("SubNoDir"));
 
-                ModelStatus = $"模型就绪：{ModelVersion}";
-                status?.Report("字幕模型已就绪");
+                ModelStatus = loc.Get("SubModelReady", ModelVersion);
+                status?.Report(loc.Get("SubReady"));
                 return true;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -126,11 +128,11 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             {
                 lastError = ex;
                 TryDelete(tempZip);
-                status?.Report($"{source.Label} 下载失败，正在切换下一个源…");
+                status?.Report(loc.Get("SubSourceFail", loc.Get(source.Label)));
             }
         }
 
-        ModelStatus = $"字幕模型不可用：{lastError?.Message ?? "所有源均失败"}";
+        ModelStatus = loc.Get("SubUnavailable", lastError?.Message ?? loc.Get("SubAllFail"));
         status?.Report(ModelStatus);
         return false;
     }
@@ -144,7 +146,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         var modelPath = FindModelPath();
         if (modelPath is null)
         {
-            ModelStatus = "字幕模型未就绪，请先下载模型";
+            ModelStatus = loc.Get("SubNotReady");
             status?.Report(ModelStatus);
             return false;
         }
@@ -160,14 +162,14 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             cap.StartRecording();
             capture = cap;
 
-            ModelStatus = "字幕识别中（系统音频）";
+            ModelStatus = loc.Get("SubRecognizing");
             status?.Report(ModelStatus);
             UpdateText(string.Empty);
             return true;
         }
         catch (Exception ex)
         {
-            ModelStatus = $"启动字幕失败：{ex.Message}";
+            ModelStatus = loc.Get("SubStartFail", ex.Message);
             status?.Report(ModelStatus);
             return false;
         }
@@ -193,7 +195,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
 
         recognizer?.Dispose();
         recognizer = null;
-        ModelStatus = "字幕已停止";
+        ModelStatus = loc.Get("SubStopped");
         UpdateText(string.Empty);
     }
 
@@ -337,11 +339,11 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         {
             if (Directory.Exists(ModelDirectory))
                 Directory.Delete(ModelDirectory, recursive: true);
-            ModelStatus = "模型已删除，可重新下载";
+            ModelStatus = loc.Get("SubDeleted");
         }
         catch (Exception ex)
         {
-            ModelStatus = $"删除模型失败：{ex.Message}";
+            ModelStatus = loc.Get("SubDeleteFail", ex.Message);
         }
     }
 

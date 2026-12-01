@@ -20,10 +20,12 @@ public sealed class CastService : ICastService
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace Upnp = "urn:schemas-upnp-org:metadata-1-0/upnp/";
     private readonly ISettingsService settings;
+    private readonly ILocalizationService loc;
 
-    public CastService(ISettingsService settings)
+    public CastService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
+        loc = localization;
     }
 
     // 局域网 DLNA 必须直连，禁用系统代理；超时按设置动态取值。
@@ -37,9 +39,9 @@ public sealed class CastService : ICastService
         CancellationToken cancellationToken = default)
     {
         if (!device.CanCast)
-            throw new InvalidOperationException("该设备没有提供 AVTransport 服务，无法投屏。");
+            throw new InvalidOperationException(loc.Get("CastNoAvTransport"));
         if (string.IsNullOrWhiteSpace(media.Uri))
-            throw new InvalidOperationException("该媒体没有可投屏的网络地址。");
+            throw new InvalidOperationException(loc.Get("CastNoUrl"));
 
         CastLog.Write($"投屏开始 device={device.Name} ip={device.IpAddress} uri={media.Uri} 起点={startSeconds}s 时长={media.DurationSeconds}s");
 
@@ -344,28 +346,28 @@ public sealed class CastService : ICastService
         {
             CastLog.Write($"SOAP {action} 失败 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
             throw new InvalidOperationException(
-                $"投屏 {action} 失败：设备返回 {(int)response.StatusCode} {response.ReasonPhrase}");
+                loc.Get("CastStatusFail", action, (int)response.StatusCode, response.ReasonPhrase ?? string.Empty));
         }
         if (body.Contains("<s:Fault", StringComparison.OrdinalIgnoreCase) ||
             body.Contains("SOAP-ENV:Fault", StringComparison.OrdinalIgnoreCase))
         {
             var fault = ExtractFault(body);
             CastLog.Write($"SOAP {action} 被拒绝：{fault}");
-            throw new InvalidOperationException($"投屏 {action} 被设备拒绝：{fault}");
+            throw new InvalidOperationException(loc.Get("CastRejected", fault));
         }
         CastLog.Write($"SOAP {action} ok");
         return body;
     }
 
-    private static string ExtractFault(string body)
+    private string ExtractFault(string body)
     {
         var start = body.IndexOf("<faultstring", StringComparison.OrdinalIgnoreCase);
         if (start < 0)
-            return "设备返回 SOAP Fault";
+            return loc.Get("CastSoapFault");
         var openEnd = body.IndexOf('>', start);
         var close = body.IndexOf("</faultstring", openEnd + 1, StringComparison.OrdinalIgnoreCase);
         if (openEnd < 0 || close < 0)
-            return "设备返回 SOAP Fault";
+            return loc.Get("CastSoapFault");
         return body[(openEnd + 1)..close].Trim();
     }
 }

@@ -10,23 +10,25 @@ namespace FlyFire.DlanPlayer.Services;
 /// </summary>
 public sealed class ThemeColorService
 {
-    private static readonly (string Name, string Hex)[] Palette =
+    private static readonly (string NameKey, string Hex)[] Palette =
     [
-        ("火焰橙", "#FF6B35"), ("中国红", "#E5484D"), ("樱桃粉", "#F2557A"),
-        ("紫罗兰", "#A855F7"), ("靛蓝", "#6366F1"), ("蔚蓝", "#3B82F6"),
-        ("天青", "#0EA5E9"), ("青碧", "#06B6D4"), ("翡翠绿", "#10B981"),
-        ("青柠", "#84CC16"), ("琥珀黄", "#F59E0B"), ("金橙", "#FB923C"),
-        ("薄荷", "#2DD4BF"), ("玫红", "#EC4899"), ("石墨白", "#D4D4D4")
+        ("ColorFlame", "#FF6B35"), ("ColorChinaRed", "#E5484D"), ("ColorCherry", "#F2557A"),
+        ("ColorViolet", "#A855F7"), ("ColorIndigo", "#6366F1"), ("ColorAzure", "#3B82F6"),
+        ("ColorSky", "#0EA5E9"), ("ColorCyan", "#06B6D4"), ("ColorEmerald", "#10B981"),
+        ("ColorLime", "#84CC16"), ("ColorAmber", "#F59E0B"), ("ColorGoldOrange", "#FB923C"),
+        ("ColorMint", "#2DD4BF"), ("ColorRose", "#EC4899"), ("ColorGraphite", "#D4D4D4")
     ];
 
     private readonly ISettingsService settings;
+    private readonly ILocalizationService loc;
 
-    public ThemeColorService(ISettingsService settings)
+    public ThemeColorService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
+        loc = localization;
     }
 
-    public IReadOnlyList<string> Names => Palette.Select(p => p.Name).ToArray();
+    public IReadOnlyList<string> Names => Palette.Select(p => loc.Get(p.NameKey)).ToArray();
 
     public int SelectedIndex { get; private set; }
 

@@ -183,7 +183,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var nowPlaying = playbackService.IsPlaying;
                 _ = PushCastActionAsync(
                     () => nowPlaying ? castService.PlayAsync(device) : castService.PauseAsync(device),
-                    nowPlaying ? "继续" : "暂停");
+                    nowPlaying ? L("CastActionResume") : L("CastActionPause"));
             }
         });
         StopCommand = new RelayCommand(() =>
@@ -250,6 +250,11 @@ public sealed partial class MainViewModel : ObservableObject
         // 把文案注入 Application.Resources，否则 XAML 的 DynamicResource 全部取不到值（按钮文字空白）。
         SelectedLanguage = settingsService.Language;
         ApplyLanguage();
+        DeviceStatusText = L("StatusNoDeviceYet");
+        DownloadText = L("WaitingDownloadShort");
+        StatusText = L("StatusPreparing");
+        EmptyHintText = L("EmptyDeviceHint");
+        SubtitleStatus = L("SubtitleOffShort");
 
         SetScene(AppScene.Download);
         SetDefaultRightPanel();
@@ -289,14 +294,14 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RefreshDevicesCommand))]
     private bool isBusy;
     [ObservableProperty] private int downloadProgress;
-    [ObservableProperty] private string downloadText = "等待下载";
+    [ObservableProperty] private string downloadText = string.Empty;
     [ObservableProperty] private string errorText = string.Empty;
-    [ObservableProperty] private string titleContext = "· 首次使用";
-    [ObservableProperty] private string statusText = "正在准备播放组件";
-    [ObservableProperty] private string deviceStatusText = "尚未发现共享设备";
+    [ObservableProperty] private string titleContext = string.Empty;
+    [ObservableProperty] private string statusText = string.Empty;
+    [ObservableProperty] private string deviceStatusText = string.Empty;
     [ObservableProperty] private bool showAllDevices;
     [ObservableProperty] private string sharePathText = string.Empty;
-    [ObservableProperty] private string emptyHintText = "选择左侧设备后显示共享内容";
+    [ObservableProperty] private string emptyHintText = string.Empty;
     [ObservableProperty] private bool isShareEmpty = true;
     [ObservableProperty] private string playingName = string.Empty;
     [ObservableProperty] private string playingMeta = string.Empty;
@@ -310,7 +315,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private float playbackRate = 1f;
     [ObservableProperty] private string subtitleText = string.Empty;
     [ObservableProperty] private bool isSubtitleOn;
-    [ObservableProperty] private string subtitleStatus = "未启用";
+    [ObservableProperty] private string subtitleStatus = string.Empty;
     [ObservableProperty] private string cacheSizeText = "0 MB";
     [ObservableProperty] private bool isQueuePanelOpen;
     [ObservableProperty] private string castStatusText = string.Empty;
@@ -324,7 +329,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int selectedGpuIndex = -1;
     // 显卡下拉框的 UI 索引：0=自动，1..N 对应 DXGI 适配器索引 0..N-1
     [ObservableProperty] private int selectedGpuComboIndex;
-    [ObservableProperty] private string decodeInfoText = "解码：自动";
+    [ObservableProperty] private string decodeInfoText = string.Empty;
 
     // 网络设置（绑定到设置页，保存后写入 settings.json 并作用于服务层）
     [ObservableProperty] private int discoveryWindowSeconds = 8;
@@ -584,7 +589,8 @@ public sealed partial class MainViewModel : ObservableObject
     public string LanguageToolTip => L("UiLanguage");
 
     /// <summary>本地化文案快捷入口（VM 动态文案复用）。</summary>
-    private string L(string key, params object[] args) => localizationService.Get(key, args);
+    /// <summary>本地化文案入口（XAML 后台菜单/窗口共用）。</summary>
+    public string L(string key, params object[] args) => localizationService.Get(key, args);
 
     private void ApplyLanguage()
     {
@@ -609,9 +615,13 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(ClearButtonText));
         OnPropertyChanged(nameof(LocalSoundButtonText));
         OnPropertyChanged(nameof(PlayModeText));
+        OnPropertyChanged(nameof(ThemeColorNames));
+        OnPropertyChanged(nameof(LanguageCodes));
         OnPropertyChanged(nameof(TitleContext));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(CastStatusText));
+        if (!IsSubtitleOn) SubtitleStatus = L("SubtitleOffShort");
+        RefreshDecodeInfo();
         UpdateDeviceStatusText();
     }
 
@@ -633,33 +643,30 @@ public sealed partial class MainViewModel : ObservableObject
         ErrorText = string.Empty;
         SetScene(AppScene.Download);
         StatusText = L("StatusPreparing");
-        DownloadText = "正在检查 libVLC 运行时…";
+        DownloadText = L("DlChecking");
 
         var statusProgress = new Progress<string>(message =>
         {
             DownloadText = message;
-            if (message.StartsWith("正在从 ", StringComparison.Ordinal))
-            {
-                var label = message["正在从 ".Length..]
-                    .Replace(" 下载 libVLC 运行时…", string.Empty, StringComparison.Ordinal);
-                downloadSourceLabel = $" · {label}";
-            }
+            // 源名由服务单独暴露，避免从本地化后的状态文案中反解（多语言下文案格式不同）
+            var label = runtimeService.ActiveSourceLabel;
+            downloadSourceLabel = string.IsNullOrWhiteSpace(label) ? string.Empty : $" · {label}";
         });
 
         var progress = new Progress<int>(value =>
         {
             DownloadProgress = value;
-            DownloadText = value >= 100 ? "校验并解压中…" : $"已下载 {value}%{downloadSourceLabel}";
+            DownloadText = value >= 100 ? L("DlVerifying") : L("DlProgress", value, downloadSourceLabel);
         });
 
         var status = await runtimeService.EnsureRuntimeAsync(progress, statusProgress);
         if (!status.IsReady)
         {
             ErrorText = string.IsNullOrWhiteSpace(status.Error)
-                ? "播放组件未就绪，请检查网络后重试。"
+                ? L("RuntimeNotReadyHint")
                 : status.Error;
-            DownloadText = "下载失败";
-            StatusText = "播放组件未就绪";
+            DownloadText = L("DlFailed");
+            StatusText = L("StatusRuntimeNotReady");
             IsBusy = false;
             return;
         }
@@ -691,8 +698,8 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task DiscoverInternalAsync()
     {
         IsBusy = true;
-        DeviceStatusText = "正在发现局域网共享设备…";
-        StatusText = "正在发现局域网共享设备";
+        DeviceStatusText = L("StatusDiscoveringDevices");
+        StatusText = L("StatusDiscoveringDevices");
 
         try
         {
@@ -720,7 +727,7 @@ public sealed partial class MainViewModel : ObservableObject
                     SelectedDevice = null;
                     MediaItems.Clear();
                     IsShareEmpty = true;
-                    EmptyHintText = "该设备未提供共享服务，无法浏览内容";
+                    EmptyHintText = L("StatusNoBrowseService");
                     SetScene(AppScene.Welcome);
                 }
                 else
@@ -731,7 +738,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            DeviceStatusText = $"设备发现失败：{ex.Message}";
+            DeviceStatusText = L("StatusDiscoverFail", ex.Message);
             StatusText = DeviceStatusText;
         }
         finally
@@ -750,8 +757,8 @@ public sealed partial class MainViewModel : ObservableObject
         if (!device.CanBrowseShares)
         {
             StatusText = device.CanCast
-                ? $"{device.Name} 是投屏接收端，无共享服务；可通过底部「投屏」推送媒体"
-                : $"{device.Name} 未提供可用服务，无法选择";
+                ? L("DeviceIsReceiver", device.Name)
+                : L("DeviceNoService", device.Name);
             return;
         }
 
@@ -771,7 +778,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         // 例外：用户主动浏览共享目录时，右栏回到共享内容面板（不强制显示播放列表）
         IsQueuePanelOpen = false;
-        StatusText = "正在读取共享内容";
+        StatusText = L("StatusReadingShare");
         try
         {
             var shares = await shareService.GetSharesAsync(device, objectId);
@@ -784,7 +791,7 @@ public sealed partial class MainViewModel : ObservableObject
             IsShareEmpty = MediaItems.Count == 0;
             EmptyHintText = IsShareEmpty ? L("EmptyShareHint") : string.Empty;
             EnterBrowseScene();
-            StatusText = IsShareEmpty ? EmptyHintText : $"{pathText} · 共 {MediaItems.Count} 项";
+            StatusText = IsShareEmpty ? EmptyHintText : L("StatusDirItems", pathText, MediaItems.Count);
         }
         catch (Exception ex)
         {
@@ -876,8 +883,8 @@ public sealed partial class MainViewModel : ObservableObject
         await PlayMediaAsync(new MediaItem
         {
             Name = Path.GetFileName(path),
-            Meta = "本地文件",
-            Source = "本地",
+            Meta = L("LocalFileMeta"),
+            Source = L("LocalSource"),
             Uri = path
         }, PlaybackContext.Local);
     }
@@ -888,20 +895,20 @@ public sealed partial class MainViewModel : ObservableObject
         var input = AddressText?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(input))
         {
-            StatusText = "请先输入视频直链或网页地址";
+            StatusText = L("StatusEnterUrl");
             return;
         }
 
         IsAddressBusy = true;
         UrlCandidates.Clear();
         OnPropertyChanged(nameof(HasUrlCandidates));
-        StatusText = "正在解析地址…";
+        StatusText = L("StatusParsingUrl");
         try
         {
             var results = await urlMediaService.ResolveAsync(input);
             if (results.Count == 0)
             {
-                StatusText = "未解析到可播放地址";
+                StatusText = L("StatusNoParsedUrl");
                 return;
             }
 
@@ -923,11 +930,11 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var result in direct)
                 UrlCandidates.Add(result);
             OnPropertyChanged(nameof(HasUrlCandidates));
-            StatusText = $"页面中发现 {direct.Count} 个视频，请在候选列表中选择";
+            StatusText = L("StatusFoundVideos", direct.Count);
         }
         catch (Exception ex)
         {
-            StatusText = $"解析地址失败：{ex.Message}";
+            StatusText = L("StatusParseFail", ex.Message);
         }
         finally
         {
@@ -977,12 +984,12 @@ public sealed partial class MainViewModel : ObservableObject
         var playable = CurrentPlaySequence.Where(item => item.IsPlayable).ToList();
         if (playable.Count == 0)
         {
-            StatusText = "当前播放源没有可切换的内容";
+            StatusText = L("StatusNoSwitchContent");
             return;
         }
         if (IsSingleItemContext)
         {
-            StatusText = "当前为单文件播放，没有上一条/下一条";
+            StatusText = L("StatusSingleFile");
             return;
         }
 
@@ -1000,7 +1007,7 @@ public sealed partial class MainViewModel : ObservableObject
         // 顺序模式：到边界停住，不绕回；单曲循环只影响自动播完，手动上下条仍按循环走
         if (PlayMode == PlayMode.Sequential && (target < 0 || target >= playable.Count))
         {
-            StatusText = direction > 0 ? "已是最后一条" : "已是第一条";
+            StatusText = direction > 0 ? L("StatusLastItem") : L("StatusFirstItem");
             return;
         }
 
@@ -1038,11 +1045,11 @@ public sealed partial class MainViewModel : ObservableObject
             if (PlayMode == PlayMode.SingleLoop && SelectedMedia is not null)
             {
                 playbackService.Play(SelectedMedia);
-                StatusText = $"单曲循环：重播 {SelectedMedia.Name}";
+                StatusText = L("StatusSingleReplay", SelectedMedia.Name);
             }
             else
             {
-                StatusText = "播放完毕";
+                StatusText = L("StatusPlayDone");
             }
             return;
         }
@@ -1051,7 +1058,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             // 重播当前：重新设置同一媒体（PlaybackService.Play 会重建 Media 对象）
             playbackService.Play(SelectedMedia);
-            StatusText = $"单曲循环：重播 {SelectedMedia.Name}";
+            StatusText = L("StatusSingleReplay", SelectedMedia.Name);
             return;
         }
 
@@ -1088,7 +1095,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         if (PlaylistItems.Any(p => string.Equals(p.Uri, item.Uri, StringComparison.OrdinalIgnoreCase)))
         {
-            StatusText = $"播放列表中已有：{item.Name}";
+            StatusText = L("StatusAlreadyInList", item.Name);
             return;
         }
         PlaylistItems.Add(item);
@@ -1111,7 +1118,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!IsClearConfirming)
         {
             IsClearConfirming = true;
-            StatusText = "再点一次「确认清空」才生效（5 秒内有效）";
+            StatusText = L("StatusClearConfirm");
             clearConfirmTimer?.Stop();
             clearConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             clearConfirmTimer.Tick += (_, _) => ResetClearConfirm();
@@ -1161,7 +1168,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (!IsRuntimeReady)
         {
-            StatusText = "解码设置已保存，播放组件就绪后生效";
+            StatusText = L("StatusDecodeSaved");
             RefreshDecodeInfo();
             return;
         }
@@ -1177,11 +1184,11 @@ public sealed partial class MainViewModel : ObservableObject
         if (wasPlaying && resumeMedia is not null)
         {
             playbackService.Play(resumeMedia);
-            StatusText = $"解码器已切换并继续播放：{DecodeInfoText}";
+            StatusText = L("StatusDecodeSwitched", DecodeInfoText);
         }
         else
         {
-            StatusText = $"解码设置已生效：{DecodeInfoText}";
+            StatusText = L("StatusDecodeApplied", DecodeInfoText);
         }
     }
 
@@ -1198,7 +1205,7 @@ public sealed partial class MainViewModel : ObservableObject
         CastDiscoverySeconds = settingsService.CastDiscoverySeconds;
         SoapTimeoutSeconds = settingsService.SoapTimeoutSeconds;
         BrowsePageSize = settingsService.BrowsePageSize;
-        StatusText = $"网络设置已保存：发现 {DiscoveryWindowSeconds}s · SOAP {SoapTimeoutSeconds}s · 每页 {BrowsePageSize} 项";
+        StatusText = L("StatusNetworkSaved", DiscoveryWindowSeconds, SoapTimeoutSeconds, BrowsePageSize);
     }
 
     /// <summary>字幕显示设置：写入设置并即时刷新画面上的字幕样式。</summary>
@@ -1212,8 +1219,9 @@ public sealed partial class MainViewModel : ObservableObject
         SubtitleFontSize = settingsService.SubtitleFontSize;
         OnPropertyChanged(nameof(SubtitleFontSize));
         OnPropertyChanged(nameof(SubtitlePositionTop));
-        StatusText = $"字幕设置已保存：字号 {SubtitleFontSize} · {(SubtitlePositionTop ? "顶部" : "底部")} · " +
-            (SubtitleShowPartial ? "显示临时结果" : "仅最终文本");
+        StatusText = L("StatusSubtitleSaved", SubtitleFontSize,
+            SubtitlePositionTop ? L("PosTop") : L("PosBottom"),
+            SubtitleShowPartial ? L("PartialOn") : L("PartialOff"));
     }
 
     private async Task DownloadSubtitleModelAsync()
@@ -1226,7 +1234,7 @@ public sealed partial class MainViewModel : ObservableObject
             var ok = await subtitleService.EnsureModelAsync(
                 new Progress<int>(),
                 new Progress<string>(msg => SubtitleStatus = msg));
-            SubtitleStatus = ok ? subtitleService.ModelStatus : "字幕模型下载失败";
+            SubtitleStatus = ok ? subtitleService.ModelStatus : L("StatusModelDownloadFail");
             StatusText = SubtitleStatus;
         }
         finally
@@ -1246,15 +1254,15 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var modeLabel = SelectedDecodeMode switch
         {
-            "d3d11va" => "D3D11VA 硬解",
-            "dxva2" => "DXVA2 硬解",
-            "none" => "软件解码",
-            _ => "自动"
+            "d3d11va" => L("DecodeD3D11"),
+            "dxva2" => L("DecodeDXVA2"),
+            "none" => L("DecodeSoftware"),
+            _ => L("AutoShort")
         };
         var gpuLabel = SelectedGpuIndex >= 0 && SelectedGpuIndex < GpuAdapters.Count
             ? GpuAdapters[SelectedGpuIndex].Name
-            : "自动";
-        DecodeInfoText = $"解码：{modeLabel} · 显卡：{gpuLabel}";
+            : L("AutoShort");
+        DecodeInfoText = L("StatusDecodeInfo", modeLabel, gpuLabel);
     }
 
     private static string NormalizeDecodeMode(string? mode) =>
@@ -1264,7 +1272,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         playbackService.Rate = rate;
         PlaybackRate = rate;
-        StatusText = $"播放速度：{rate:0.##}×";
+        StatusText = L("StatusRate", $"{rate:0.##}");
     }
 
     private async Task ToggleSubtitleAsync()
@@ -1273,8 +1281,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             subtitleService.Stop();
             IsSubtitleOn = false;
-            SubtitleStatus = "已关闭";
-            StatusText = "AI 字幕已关闭";
+            SubtitleStatus = L("StatusSubtitleOffShort");
+            StatusText = L("StatusSubtitleOff");
             return;
         }
 
@@ -1283,13 +1291,13 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!subtitleService.IsModelReady)
             {
-                SubtitleStatus = "正在准备字幕模型…";
+                SubtitleStatus = L("StatusPreparingModel");
                 var ok = await subtitleService.EnsureModelAsync(
                     new Progress<int>(),
                     new Progress<string>(msg => { SubtitleStatus = msg; StatusText = msg; }));
                 if (!ok)
                 {
-                    SubtitleStatus = "字幕模型未就绪";
+                    SubtitleStatus = L("StatusModelNotReady");
                     StatusText = SubtitleStatus;
                     return;
                 }
@@ -1298,7 +1306,7 @@ public sealed partial class MainViewModel : ObservableObject
             var started = await subtitleService.StartAsync(
                 new Progress<string>(msg => { SubtitleStatus = msg; StatusText = msg; }));
             IsSubtitleOn = started;
-            SubtitleStatus = started ? subtitleService.ModelStatus : "启动失败";
+            SubtitleStatus = started ? subtitleService.ModelStatus : L("StatusStartFail");
         }
         finally
         {
@@ -1340,21 +1348,21 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (device is null || !device.CanCast)
         {
-            CastStatusText = "该设备不支持投屏";
+            CastStatusText = L("StatusCastUnsupported");
             StatusText = CastStatusText;
             return;
         }
         if (SelectedMedia is null || !SelectedMedia.IsPlayable)
         {
-            CastStatusText = "请先选择要投屏的媒体";
+            CastStatusText = L("StatusCastNoMedia");
             StatusText = CastStatusText;
             return;
         }
 
         if (IsCasting)
-            await StopCastAndClearAsync("切换到新的投屏，已清空上一接收端");
+            await StopCastAndClearAsync(L("CastSwitchCleared"));
 
-        StatusText = $"正在投屏到 {device.Name}…";
+        StatusText = L("StatusCastingTo", device.Name);
         CastStatusText = StatusText;
         string? sharedUrl = null;
         string? slicePath = null;
@@ -1365,7 +1373,7 @@ public sealed partial class MainViewModel : ObservableObject
             var mediaToCast = SelectedMedia;
             if (IsLocalFile(SelectedMedia))
             {
-                StatusText = "正在准备投屏内容（从当前播放点切片）…";
+                StatusText = L("StatusPreparingCast");
                 CastStatusText = StatusText;
 
                 // 预切片：把本地文件从当前进度转封装成临时 TS，渲染器从头播放即等于从当前点开始，
@@ -1375,7 +1383,7 @@ public sealed partial class MainViewModel : ObservableObject
                 var shareSource = slicePath ?? SelectedMedia.Uri;
                 sharedUrl = localMediaShare.ShareFile(shareSource, device.IpAddress);
                 if (string.IsNullOrWhiteSpace(sharedUrl))
-                    throw new InvalidOperationException("无法分享本地文件（文件路径无效或无可用局域网地址）");
+                    throw new InvalidOperationException(L("LocalShareFail"));
 
                 // 切片后渲染端从头播放，起点应传 0；切片失败回退时仍按本地进度 Seek
                 var castStart = slicePath is not null ? 0 : startSeconds;
@@ -1390,7 +1398,7 @@ public sealed partial class MainViewModel : ObservableObject
                     Uri = sharedUrl,
                     ObjectId = SelectedMedia.ObjectId,
                     ParentId = SelectedMedia.ParentId,
-                    Source = slicePath is not null ? "本地切片" : "本地分享",
+                    Source = slicePath is not null ? L("LocalSlice") : L("LocalShare"),
                     Meta = SelectedMedia.Meta,
                     Width = probe.Width,
                     Height = probe.Height,
@@ -1417,11 +1425,11 @@ public sealed partial class MainViewModel : ObservableObject
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
             var prefix = slicePath is not null
-                ? $"已从当前进度（{startSeconds}s）切片投屏到 {device.Name}"
-                : $"已投屏到 {device.Name}";
+                ? L("CastFromSlice", startSeconds, device.Name)
+                : L("CastToDevice", device.Name);
             CastStatusText = prefix +
-                "（接收端自行播放；本机换片/停止不影响投屏，点「停止投屏」按钮结束）" +
-                (sharedUrl is null ? string.Empty : " · 本地文件已分享");
+                L("CastNote") +
+                (sharedUrl is null ? string.Empty : L("LocalFileShared"));
             StatusText = CastStatusText;
         }
         catch (Exception ex)
@@ -1434,7 +1442,7 @@ public sealed partial class MainViewModel : ObservableObject
             castingSharedUrl = null;
             castingSlicePath = null;
             IsCasting = false;
-            CastStatusText = $"投屏失败：{ex.Message}";
+            CastStatusText = L("StatusCastFail", ex.Message);
             StatusText = CastStatusText;
         }
     }
@@ -1474,12 +1482,12 @@ public sealed partial class MainViewModel : ObservableObject
             castFailureCount++;
             if (castFailureCount >= 3)
             {
-                RunOnUi(() => StopCast($"投屏{actionName}连续失败：{ex.Message}"));
+                RunOnUi(() => StopCast(L("CastActionFailStop", actionName, ex.Message)));
                 castFailureCount = 0;
             }
             else
             {
-                RunOnUi(() => { CastStatusText = $"投屏{actionName}失败，可重试（{castFailureCount}/3）"; });
+                RunOnUi(() => { CastStatusText = L("StatusCastActionFail", actionName, castFailureCount); });
             }
         }
     }
@@ -1557,7 +1565,7 @@ public sealed partial class MainViewModel : ObservableObject
         playbackService.IsMuted = previousMuteBeforeCast;
         IsLocalMuted = previousMuteBeforeCast;
         IsCasting = false;
-        CastStatusText = message ?? "已停止投屏";
+        CastStatusText = message ?? L("StatusCastStopped");
         StatusText = CastStatusText;
 
         if (device is null)
@@ -1596,7 +1604,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         playbackService.IsMuted = !playbackService.IsMuted;
         IsLocalMuted = playbackService.IsMuted;
-        CastStatusText = IsLocalMuted ? "本地已静音，投屏继续" : "本地声音已打开，投屏继续";
+        CastStatusText = IsLocalMuted ? L("StatusLocalMutedCast") : L("StatusLocalSoundCast");
         StatusText = CastStatusText;
     }
 
@@ -1604,7 +1612,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         var freed = cacheService.ClearCache();
         RefreshCacheSize();
-        StatusText = $"已清理缓存 {freed / 1024 / 1024} MB";
+        StatusText = L("StatusCacheCleared", freed / 1024 / 1024);
     }
 
     private void RefreshCacheSize()

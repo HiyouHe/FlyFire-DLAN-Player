@@ -16,6 +16,13 @@ namespace FlyFire.DlanPlayer.Services;
 /// </summary>
 public sealed class UrlMediaService : IUrlMediaService
 {
+    private readonly ILocalizationService loc;
+
+    public UrlMediaService(ILocalizationService localization)
+    {
+        loc = localization;
+    }
+
     // 可播放媒体扩展名（含 HLS）：命中即视为直链
     private static readonly string[] MediaExtensions =
     [
@@ -65,7 +72,7 @@ public sealed class UrlMediaService : IUrlMediaService
             [
                 new UrlMediaResult
                 {
-                    Message = "请输入 http(s) 地址；本地文件请用「打开本地文件」。"
+                    Message = loc.Get("UrlEnterHttp")
                 }
             ];
 
@@ -90,7 +97,7 @@ public sealed class UrlMediaService : IUrlMediaService
     /// 调用 yt-dlp -g 拿真实流地址。输出一行=单流（可直接播），两行=DASH（视频+音频）。
     /// 失败返回空列表，由调用方回退静态提取。
     /// </summary>
-    private static async Task<IReadOnlyList<UrlMediaResult>> ResolveByYtdlpAsync(
+    private async Task<IReadOnlyList<UrlMediaResult>> ResolveByYtdlpAsync(
         string url, CancellationToken cancellationToken)
     {
         var exe = YtdlpPath;
@@ -155,7 +162,7 @@ public sealed class UrlMediaService : IUrlMediaService
                 new UrlMediaResult
                 {
                     IsDirect = true,
-                    Title = string.IsNullOrWhiteSpace(fileName) ? "网络视频" : fileName,
+                    Title = string.IsNullOrWhiteSpace(fileName) ? loc.Get("NetworkVideo") : fileName,
                     Url = main,
                     SlaveUrl = slave,
                     Source = "ytdlp"
@@ -169,7 +176,7 @@ public sealed class UrlMediaService : IUrlMediaService
         }
     }
 
-    private static async Task<IReadOnlyList<UrlMediaResult>> ResolveByHtmlAsync(
+    private async Task<IReadOnlyList<UrlMediaResult>> ResolveByHtmlAsync(
         Uri uri, CancellationToken cancellationToken)
     {
         string html;
@@ -189,7 +196,7 @@ public sealed class UrlMediaService : IUrlMediaService
         }
         catch (Exception ex)
         {
-            return [new UrlMediaResult { Message = $"无法抓取页面：{ex.Message}" }];
+            return [new UrlMediaResult { Message = loc.Get("FetchPageFail", ex.Message) }];
         }
 
         var found = new List<UrlMediaResult>();
@@ -232,7 +239,7 @@ public sealed class UrlMediaService : IUrlMediaService
         }
 
         if (found.Count == 0)
-            return [new UrlMediaResult { Message = "页面中未发现可播放的视频地址（支持 m3u8/mp4 直链；动态站点请确认 tools/yt-dlp.exe 存在）。" }];
+            return [new UrlMediaResult { Message = loc.Get("NoPlayableInPage") }];
 
         return found;
     }
@@ -257,8 +264,8 @@ public sealed class UrlMediaService : IUrlMediaService
         return new MediaItem
         {
             Name = string.IsNullOrWhiteSpace(result.Title) ? Path.GetFileName(uri) : result.Title,
-            Meta = string.IsNullOrWhiteSpace(result.SlaveUrl) ? "网络视频" : "网络视频（分离音轨）",
-            Source = result.Source == "ytdlp" ? "yt-dlp" : "地址栏",
+            Meta = string.IsNullOrWhiteSpace(result.SlaveUrl) ? loc.Get("NetworkVideo") : loc.Get("NetworkVideoSeparate"),
+            Source = result.Source == "ytdlp" ? "yt-dlp" : loc.Get("SourceAddressBar"),
             Uri = uri,
             SlaveUri = result.SlaveUrl,
             MimeType = mime

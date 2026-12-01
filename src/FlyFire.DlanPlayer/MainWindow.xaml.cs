@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -406,7 +406,7 @@ public partial class MainWindow : Window
 
         var defaultItem = new MenuItem
         {
-            Header = "系统默认",
+            Header = viewModel.L("SystemDefault"),
             IsCheckable = true,
             IsChecked = string.IsNullOrWhiteSpace(current),
             Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200))
@@ -414,7 +414,7 @@ public partial class MainWindow : Window
         defaultItem.Click += (_, _) =>
         {
             viewModel.PlaybackService.SetAudioDevice(null);
-            StatusHint("音频输出已切换为系统默认");
+            StatusHint(viewModel.L("AudioSwitchedDefault"));
         };
         AudioMenu.Items.Add(defaultItem);
 
@@ -423,7 +423,7 @@ public partial class MainWindow : Window
         {
             AudioMenu.Items.Add(new MenuItem
             {
-                Header = "未枚举到可选设备（使用系统默认）",
+                Header = viewModel.L("NoAudioDevices"),
                 IsEnabled = false,
                 Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
             });
@@ -450,7 +450,7 @@ public partial class MainWindow : Window
                 item.Click += (_, _) =>
                 {
                     viewModel.PlaybackService.SetAudioDevice(device.DeviceIdentifier);
-                    StatusHint($"音频输出：{name}");
+                    StatusHint(viewModel.L("AudioSwitchedTo", name));
                 };
                 AudioMenu.Items.Add(item);
             }
@@ -539,10 +539,10 @@ public partial class MainWindow : Window
 
         var menu = new ContextMenu { PlacementTarget = btn, Background = new SolidColorBrush(Color.FromRgb(34, 34, 34)),
                                      BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)) };
-        var manualItem = new MenuItem { Header = "使用说明书", Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
+        var manualItem = new MenuItem { Header = viewModel.L("HelpManual"), Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
         manualItem.Click += (_, _) => viewModel.OpenHelpCommand.Execute(null);
         menu.Items.Add(manualItem);
-        var aboutItem = new MenuItem { Header = "关于", Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
+        var aboutItem = new MenuItem { Header = viewModel.L("About"), Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200)) };
         aboutItem.Click += (_, _) => viewModel.OpenAboutCommand.Execute(null);
         menu.Items.Add(aboutItem);
         btn.ContextMenu = menu;
@@ -577,7 +577,7 @@ public partial class MainWindow : Window
             {
                 CastMenu.Items.Add(new MenuItem
                 {
-                    Header = "正在发现可投屏设备…",
+                    Header = viewModel.L("DiscoveringCast"),
                     IsEnabled = false,
                     Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
                 });
@@ -586,7 +586,7 @@ public partial class MainWindow : Window
             {
                 CastMenu.Items.Add(new MenuItem
                 {
-                    Header = "未发现支持投屏的设备",
+                    Header = viewModel.L("NoCastDevices"),
                     IsEnabled = false,
                     Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
                 });

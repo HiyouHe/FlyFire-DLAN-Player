@@ -19,13 +19,26 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
         "a0b7ec02b50adf6417eed014fb8df50af39690505a4225b85b3dc2ed17d14843";
     private const long MinimumPackageSize = 60L * 1024 * 1024;
 
-    private static readonly (string Url, string Label)[] DownloadSources =
+    private static readonly (string Url, string LabelKey, string LabelFallback)[] DownloadSources =
     [
-        ("https://mirrors.huaweicloud.com/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "华为云镜像（国内）"),
-        ("https://mirrors.aliyun.com/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "阿里云镜像（国内）"),
-        ("https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "VideoLAN 官方 CDN（国外）"),
-        ("https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "VideoLAN 官方源（国外）")
+        ("https://mirrors.huaweicloud.com/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "RtSourceHuawei", "华为云镜像（国内）"),
+        ("https://mirrors.aliyun.com/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "RtSourceAliyun", "阿里云镜像（国内）"),
+        ("https://get.videolan.org/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "RtSourceCdn", "VideoLAN 官方 CDN（国外）"),
+        ("https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip", "RtSourceOfficial", "VideoLAN 官方源（国外）")
     ];
+
+    private readonly ILocalizationService loc;
+
+    public LibVlcRuntimeService(ILocalizationService localization)
+    {
+        loc = localization;
+    }
+
+    /// <summary>当前下载源显示名；由本地化服务按当前语言解析。</summary>
+    public string? ActiveSourceLabel { get; private set; }
+
+    private string SourceLabel((string Url, string LabelKey, string LabelFallback) source) =>
+        loc.Get(source.LabelKey);
 
     public string RuntimeDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -63,7 +76,8 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
         {
             var tempZip = Path.Combine(
                 Path.GetTempPath(), $"flyfire-libvlc-{Version}-{Guid.NewGuid():N}.zip");
-            status?.Report($"正在从 {source.Label} 下载 libVLC 运行时…");
+            ActiveSourceLabel = SourceLabel(source);
+            status?.Report(loc.Get("RtDownloading", ActiveSourceLabel));
 
             try
             {
@@ -74,7 +88,7 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
 
                 var total = response.Content.Headers.ContentLength ?? 0;
                 if (total > 0 && total < MinimumPackageSize)
-                    throw new InvalidDataException($"下载文件大小异常（{total / 1024 / 1024} MB），尝试下一个源。");
+                    throw new InvalidDataException(loc.Get("RtSizeAbnormal", total / 1024 / 1024));
 
                 await using (var download = await response.Content.ReadAsStreamAsync(cancellationToken))
                 await using (var target = File.Create(tempZip))
@@ -91,11 +105,11 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
                     }
                 }
 
-                status?.Report("下载完成，正在校验文件完整性…");
+                status?.Report(loc.Get("RtVerifying"));
                 progress.Report(100);
                 await VerifyAsync(tempZip, cancellationToken);
 
-                status?.Report("校验通过，正在解压播放组件…");
+                status?.Report(loc.Get("RtExtracting"));
                 foreach (var entry in Directory.GetFileSystemEntries(RuntimeDirectory))
                 {
                     if (Directory.Exists(entry))
@@ -109,9 +123,9 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
 
                 var ready = GetStatus();
                 if (!ready.IsReady)
-                    throw new InvalidDataException("解压完成但未找到 libvlc.dll。");
+                    throw new InvalidDataException(loc.Get("RtNoDll"));
 
-                status?.Report("播放组件已就绪");
+                status?.Report(loc.Get("RtReady"));
                 return ready;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -123,7 +137,7 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
             {
                 lastError = ex;
                 TryDelete(tempZip);
-                status?.Report($"{source.Label} 下载失败，正在切换下一个源…");
+                status?.Report(loc.Get("RtSourceFail", SourceLabel(source)));
             }
         }
 
@@ -133,14 +147,14 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
             Version = Version,
             Directory = RuntimeDirectory,
             LibraryPath = string.Empty,
-            Error = lastError?.Message ?? "所有下载源均不可用，请检查网络后重试。"
+            Error = lastError?.Message ?? loc.Get("RtAllFail")
         };
     }
 
-    private static async Task<IReadOnlyList<(string Url, string Label)>> RankSourcesAsync(
+    private async Task<IReadOnlyList<(string Url, string LabelKey, string LabelFallback)>> RankSourcesAsync(
         IProgress<string>? status, CancellationToken cancellationToken)
     {
-        status?.Report("正在测试下载线路，自动选择最快的源…");
+        status?.Report(loc.Get("RtTesting"));
 
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
         var probes = DownloadSources.Select(async source =>

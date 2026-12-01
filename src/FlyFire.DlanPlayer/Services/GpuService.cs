@@ -9,6 +9,13 @@ namespace FlyFire.DlanPlayer.Services;
 /// </summary>
 public sealed class GpuService : IGpuService
 {
+    private readonly ILocalizationService loc;
+
+    public GpuService(ILocalizationService localization)
+    {
+        loc = localization;
+    }
+
     public IReadOnlyList<GpuOption> GetAdapters()
     {
         var result = new List<GpuOption>();
@@ -40,7 +47,7 @@ public sealed class GpuService : IGpuService
                             {
                                 Index = index,
                                 Name = string.IsNullOrWhiteSpace(desc.Description)
-                                    ? $"显卡 {index}"
+                                    ? loc.Get("GpuAdapterIndex", index)
                                     : desc.Description
                             });
                         }

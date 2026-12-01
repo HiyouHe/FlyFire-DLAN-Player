@@ -4,7 +4,7 @@
         xmlns:converters="clr-namespace:FlyFire.DlanPlayer.Converters"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="FlyFire 飞火 DLAN 播放器"
+        Title="{DynamicResource AppTitle}"
         Width="1240" Height="760" MinWidth="980" MinHeight="620"
         WindowStyle="None" ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
@@ -44,14 +44,14 @@
             <Grid Margin="12,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Image x:Name="TitleLogo" Width="18" Height="18" Stretch="Uniform"/>
-                    <TextBlock Text="FlyFire 飞火 DLAN 播放器" Margin="8,0,0,0"
+                    <TextBlock Text="{DynamicResource AppTitle}" Margin="8,0,0,0"
                                Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
                     <TextBlock Text="{Binding TitleContext}" Margin="8,0,0,0"
                                Foreground="{StaticResource Text2Brush}" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <TextBlock Text="{Binding VersionText}" Margin="0,0,10,0" FontSize="11"
-                               Foreground="#7A7A7A" VerticalAlignment="Center" ToolTip="当前版本"/>
+                               Foreground="#7A7A7A" VerticalAlignment="Center" ToolTip="{DynamicResource CurrentVersion}"/>
                     <Button Style="{StaticResource ControlButton}" Content="—" Click="Minimize_Click"/>
                     <Button Style="{StaticResource ControlButton}" Content="□" Click="Maximize_Click"/>
                     <Button Style="{StaticResource ControlButton}" Content="×" Click="Close_Click"/>
@@ -75,7 +75,7 @@
                          Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
                          KeyDown="AddressBox_KeyDown"
                          PreviewMouseDown="AddressBox_PreviewMouseDown"
-                         ToolTip="输入视频直链（支持 m3u8/mp4）或网页地址，回车播放；三击全选"/>
+                         ToolTip="{DynamicResource AddressTip}"/>
                 <Button Grid.Column="2" Style="{StaticResource PrimaryToolButton}" Content="{DynamicResource Play}"
                         Command="{Binding PlayAddressCommand}" Margin="8,0,0,0"
                         IsEnabled="{Binding CanPlayAddress}"/>
@@ -257,7 +257,7 @@
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">
                         <TextBlock Text="{DynamicResource PreparingRuntime}" FontSize="17" Foreground="{DynamicResource AccentBrush}"
                                    HorizontalAlignment="Center" Margin="0,0,0,12"/>
-                        <TextBlock Text="首次使用需下载 libVLC 运行时（内含 FFmpeg 解码），用于播放本地与网络媒体。下载完成后自动进入主界面。"
+                        <TextBlock Text="{DynamicResource DownloadHint}"
                                    Foreground="{StaticResource Text2Brush}" TextWrapping="Wrap" LineHeight="22"
                                    Margin="0,0,0,24"/>
                         <Grid Margin="0,0,0,8">

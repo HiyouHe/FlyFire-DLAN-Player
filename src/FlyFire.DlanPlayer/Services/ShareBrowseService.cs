@@ -17,10 +17,12 @@ public sealed class ShareBrowseService : IShareBrowseService
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace Upnp = "urn:schemas-upnp-org:metadata-1-0/upnp/";
     private readonly ISettingsService settings;
+    private readonly ILocalizationService loc;
 
-    public ShareBrowseService(ISettingsService settings)
+    public ShareBrowseService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
+        loc = localization;
     }
 
     // 局域网 DLNA 必须直连，禁用系统代理：否则 192.168 网段的 SOAP 请求会被送到代理并可能返回 403。
@@ -34,7 +36,7 @@ public sealed class ShareBrowseService : IShareBrowseService
         DlanDevice device, string objectId = "0", CancellationToken cancellationToken = default)
     {
         if (!device.CanBrowseShares)
-            throw new InvalidOperationException("该设备没有提供 ContentDirectory 服务，无法浏览共享。");
+            throw new InvalidOperationException(loc.Get("BrowseNoContentDir"));
 
         var serviceType = string.IsNullOrWhiteSpace(device.ContentDirectoryServiceType)
             ? DefaultServiceType
@@ -67,12 +69,12 @@ public sealed class ShareBrowseService : IShareBrowseService
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(
-                $"浏览共享失败：设备返回 {(int)response.StatusCode} {response.ReasonPhrase}");
+                loc.Get("BrowseFailStatus", (int)response.StatusCode, response.ReasonPhrase ?? string.Empty));
 
         var soap = XDocument.Parse(body);
         var result = soap.Descendants().FirstOrDefault(e => e.Name.LocalName == "Result")?.Value;
         if (string.IsNullOrWhiteSpace(result))
-            throw new InvalidOperationException("设备返回的共享结果为空或格式不合法。");
+            throw new InvalidOperationException(loc.Get("BrowseInvalidResult"));
 
         var didl = XDocument.Parse(result);
         var items = new List<MediaItem>();
@@ -109,7 +111,7 @@ public sealed class ShareBrowseService : IShareBrowseService
             items.Add(new MediaItem
             {
                 Name = element.Element(Dc + "title")?.Value.Trim()
-                       ?? (isContainer ? "未命名文件夹" : "未命名媒体"),
+                       ?? (isContainer ? loc.Get("UnnamedFolder") : loc.Get("ItemMedia")),
                 Meta = BuildMeta(isContainer, classType, resource?.Protocol ?? string.Empty),
                 Source = device.Name,
                 Uri = isContainer ? string.Empty : uri,
@@ -159,17 +161,17 @@ public sealed class ShareBrowseService : IShareBrowseService
         return parts.Length > 2 ? parts[2] : string.Empty;
     }
 
-    private static string BuildMeta(bool isContainer, string classType, string protocol)
+    private string BuildMeta(bool isContainer, string classType, string protocol)
     {
         if (isContainer)
-            return "文件夹";
+            return loc.Get("ItemFolder");
 
         var kind = classType switch
         {
-            var value when value.StartsWith("object.item.videoItem", StringComparison.OrdinalIgnoreCase) => "视频",
-            var value when value.StartsWith("object.item.audioItem", StringComparison.OrdinalIgnoreCase) => "音频",
-            var value when value.StartsWith("object.item.imageItem", StringComparison.OrdinalIgnoreCase) => "图片",
-            _ => "媒体"
+            var value when value.StartsWith("object.item.videoItem", StringComparison.OrdinalIgnoreCase) => loc.Get("ItemVideo"),
+            var value when value.StartsWith("object.item.audioItem", StringComparison.OrdinalIgnoreCase) => loc.Get("ItemAudio"),
+            var value when value.StartsWith("object.item.imageItem", StringComparison.OrdinalIgnoreCase) => loc.Get("ItemImage"),
+            _ => loc.Get("ItemMedia")
         };
 
         var format = protocol.Split(':').ElementAtOrDefault(2);
