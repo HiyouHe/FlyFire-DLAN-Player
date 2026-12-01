@@ -286,7 +286,8 @@ public sealed partial class MainViewModel : ObservableObject
         CastToDeviceCommand.NotifyCanExecuteChanged();
     }
 
-    public string VersionText => AppVersion.Display;
+    /// <summary>界面显示的版本号，统一带 Ver：前缀（协议 User-Agent 仍用 AppVersion.Display 原值）。</summary>
+    public string VersionText => $"Ver：{AppVersion.Display}";
     public IPlaybackService PlaybackService => playbackService;
 
     // 时间绑定为字符串：long 秒数无法直接用 StringFormat=mm\:ss（对数字无效，会输出字面文字）

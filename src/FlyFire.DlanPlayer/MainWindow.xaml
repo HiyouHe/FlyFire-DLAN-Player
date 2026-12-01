@@ -74,7 +74,8 @@
                 <TextBox x:Name="AddressBox" Grid.Column="1" Height="30"
                          Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
                          KeyDown="AddressBox_KeyDown"
-                         ToolTip="输入视频直链（支持 m3u8/mp4）或网页地址，回车播放"/>
+                         PreviewMouseDown="AddressBox_PreviewMouseDown"
+                         ToolTip="输入视频直链（支持 m3u8/mp4）或网页地址，回车播放；三击全选"/>
                 <Button Grid.Column="2" Style="{StaticResource PrimaryToolButton}" Content="播放"
                         Command="{Binding PlayAddressCommand}" Margin="8,0,0,0"
                         IsEnabled="{Binding CanPlayAddress}"/>
@@ -549,7 +550,7 @@
                 <TextBlock Text="{Binding DecodeInfoText}" Margin="0,0,24,0"/>
                 <TextBlock Text="AI 字幕：未启用" Margin="0,0,24,0"/>
                 <TextBlock Text="播放内核：libVLC 运行时"/>
-                <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="24,0,0,0" Foreground="#6A6A6A"/>
+                <TextBlock Text="{Binding VersionText}" Margin="24,0,0,0" Foreground="#6A6A6A"/>
             </StackPanel>
         </Border>
     </Grid>

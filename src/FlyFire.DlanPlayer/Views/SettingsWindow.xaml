@@ -191,7 +191,7 @@
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
                         <TextBlock Text="FlyFire 飞火 DLAN 播放器" FontSize="16"
                                    Foreground="{StaticResource AccentBrush}" Margin="0,0,0,8"/>
-                        <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="0,0,0,8"/>
+                        <TextBlock Text="{Binding VersionText}" Margin="0,0,0,8"/>
                         <TextBlock Text="许可证：GPLv3" Margin="0,0,0,8"/>
                         <TextBlock Text="第三方组件：libVLC 运行时（内含 FFmpeg 解码）、Vosk、NAudio"
                                    TextWrapping="Wrap"/>

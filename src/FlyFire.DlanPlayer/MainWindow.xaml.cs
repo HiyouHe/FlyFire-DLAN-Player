@@ -530,6 +530,16 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>地址栏三击选中整行文字：用 PreviewMouseDown 抢在 TextBox 默认多击选词之前。</summary>
+    private void AddressBox_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is TextBox box && e.ChangedButton == MouseButton.Left && e.ClickCount >= 3)
+        {
+            box.SelectAll();
+            e.Handled = true; // 阻止 TextBox 默认行为把全选改回选词
+        }
+    }
+
     private void MainWindow_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && viewModel?.IsFullscreen == true)

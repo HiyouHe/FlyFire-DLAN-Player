@@ -52,7 +52,7 @@ cp "$ROOT/README.md" "$OUT/README.md"
 
 # 欢迎页是静态 HTML，发布时把版本文本同步为本次发布版本
 if [ -f "$OUT/Welcome.htm" ]; then
-  sed -i -E "s/(版本 )[0-9]+\.[0-9]+\.[0-9]+/\1$VERSION/g" "$OUT/Welcome.htm"
+  sed -i -E "s/(Ver：)[0-9]+\.[0-9]+\.[0-9]+/\1$VERSION/g" "$OUT/Welcome.htm"
 fi
 
 echo "Published to: $OUT"
