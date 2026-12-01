@@ -170,6 +170,9 @@ public sealed partial class MainViewModel : ObservableObject
     public string TimeText => FormatTime(TimeSeconds);
     public string LengthText => FormatTime(LengthSeconds);
 
+    // 无内容时给一个非零最小值，避免 Slider.Maximum=0 时滑块跑到右端；有内容时用真实时长
+    public double SeekMaximum => LengthSeconds > 0 ? LengthSeconds : 1;
+
     private static string FormatTime(long seconds)
     {
         if (seconds < 0)
@@ -189,7 +192,11 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     partial void OnTimeSecondsChanged(long value) => OnPropertyChanged(nameof(TimeText));
-    partial void OnLengthSecondsChanged(long value) => OnPropertyChanged(nameof(LengthText));
+    partial void OnLengthSecondsChanged(long value)
+    {
+        OnPropertyChanged(nameof(LengthText));
+        OnPropertyChanged(nameof(SeekMaximum));
+    }
 
     public IAsyncRelayCommand InitializeCommand { get; }
     public IAsyncRelayCommand RefreshDevicesCommand { get; }

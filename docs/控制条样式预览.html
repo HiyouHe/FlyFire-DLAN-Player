@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>飞火 DLAN 播放器 · 控制条样式预览</title>
+<style>
+  :root{
+    --bg:#0A0A0A;
+    --bar:#1A1A1A;
+    --panel:#262626;
+    --border:#3C3C3C;
+    --text:#E8E8E8;
+    --text2:#9A9A9A;
+    --accent:#FF6B35;
+    --accent-dim:#7A3C22;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:"Microsoft YaHei","Segoe UI",sans-serif;
+    font-size:13px;
+    padding:32px 28px 64px;
+  }
+  h1{font-size:18px;font-weight:500;margin:0 0 6px;}
+  h2{font-size:14px;font-weight:500;margin:32px 0 12px;color:var(--text);}
+  .lead{color:var(--text2);line-height:1.7;margin:0 0 24px;max-width:760px;}
+  .tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:4px;
+       border:1px solid var(--border);color:var(--text2);margin-left:10px;vertical-align:middle;}
+
+  .stage{background:var(--panel);border:1px solid var(--border);border-radius:8px;
+         padding:18px;max-width:1100px;margin-bottom:8px;}
+  .stage-label{color:var(--text2);font-size:12px;margin-bottom:12px;}
+
+  .bar{background:var(--bar);border-top:1px solid var(--border);border-radius:6px;
+       height:56px;display:flex;align-items:center;gap:12px;padding:0 14px;}
+
+  .ctrls{display:flex;align-items:center;gap:4px;flex:none;}
+  .btn{width:38px;height:34px;display:flex;align-items:center;justify-content:center;
+       background:transparent;border:1px solid var(--accent);border-radius:5px;cursor:pointer;
+       color:var(--accent);padding:0;}
+  .btn:hover{background:rgba(255,107,53,.12);border-color:var(--accent);}
+  .btn svg{width:16px;height:16px;fill:currentColor;display:block;}
+
+  .time{font-family:Consolas,"Courier New",monospace;font-size:12px;color:var(--text);
+        flex:none;min-width:40px;text-align:center;}
+  .time.dim{color:var(--text2);}
+
+  .track{flex:1;height:4px;background:#444;border-radius:3px;position:relative;min-width:80px;}
+  .track .fill{height:100%;width:0;background:var(--accent);border-radius:3px;}
+  .track .thumb{position:absolute;left:0;top:50%;transform:translate(-50%,-50%);
+                width:12px;height:12px;background:var(--accent);border-radius:2px;}
+
+  .vol{display:flex;align-items:center;gap:6px;flex:none;color:var(--text2);}
+  .vol .vtrack{width:64px;height:4px;background:#444;border-radius:3px;position:relative;}
+  .vol .vfill{position:absolute;left:0;top:0;height:100%;width:70%;background:var(--accent);border-radius:3px;}
+  .vol .vthumb{position:absolute;left:70%;top:50%;transform:translate(-50%,-50%);
+               width:11px;height:11px;background:var(--text);border-radius:2px;}
+
+  .chip{background:#222;border:1px solid var(--border);color:var(--text);
+        border-radius:5px;height:28px;padding:0 10px;font-size:12px;cursor:pointer;}
+  .chip.on{color:var(--accent);border-color:var(--accent-dim);}
+
+  .opts{display:flex;gap:14px;flex-wrap:wrap;}
+  .opt{background:var(--bar);border:1px solid var(--border);border-radius:8px;
+       padding:14px 16px 12px;min-width:190px;}
+  .opt .cap{font-size:12px;color:var(--text2);margin-bottom:14px;}
+  .opt .row{display:flex;align-items:center;gap:8px;}
+  .swatch{width:40px;height:34px;border-radius:5px;display:flex;align-items:center;
+          justify-content:center;}
+
+  .note{color:var(--text2);font-size:12px;line-height:1.7;margin-top:10px;}
+  .note b{color:var(--text);font-weight:500;}
+  .warn{border-left:2px solid var(--accent);padding-left:12px;}
+</style>
+</head>
+<body>
+
+<h1>控制条样式预览 <span class="tag">仅预览 · 未改正式代码</span></h1>
+<p class="lead">两处调整：① 停止按钮改为与主题色一致的带边框按钮，图案与其他控制按钮统一为矢量图标；② 播放条在无内容时滑块靠左。以下为效果预览。</p>
+
+<h2>改后整体效果</h2>
+<div class="stage">
+  <div class="stage-label">无内容（未播放）状态 · 四个控制按钮全部为方案 A</div>
+  <div class="bar">
+    <div class="ctrls">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="播放"><svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+    <span class="time dim">00:00</span>
+    <div class="track"><div class="fill"></div><div class="thumb"></div></div>
+    <span class="time dim">00:00</span>
+    <div class="vol"><span>音量</span><div class="vtrack"><div class="vfill"></div><div class="vthumb"></div></div></div>
+    <button class="chip">音频输出</button>
+    <button class="chip">倍速</button>
+    <button class="chip on">AI 字幕</button>
+    <button class="chip">投屏</button>
+    <button class="chip">队列</button>
+    <button class="chip">全屏</button>
+  </div>
+  <div class="note warn">进度条：轨道为灰色，滑块（橙色小方块）停在<strong>最左端</strong>，不再跑到右侧；时间显示 00:00 / 00:00。</div>
+</div>
+
+<h2>改前 / 改后对照</h2>
+<div class="opts">
+
+  <div class="opt">
+    <div class="cap">改前 · 灰色图标、无边框，停止按钮灰底方框</div>
+    <div class="row">
+      <button class="btn" style="color:var(--text2);border-color:transparent" title="上一个"><svg viewBox="0 0 16 16" style="fill:var(--text2)"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" style="color:var(--text2);border-color:transparent" title="播放"><svg viewBox="0 0 16 16" style="fill:var(--text2)"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" style="color:var(--text2);background:#262626;border-color:var(--border)" title="停止"><svg viewBox="0 0 16 16" style="fill:var(--text2)"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" style="color:var(--text2);border-color:transparent" title="下一个"><svg viewBox="0 0 16 16" style="fill:var(--text2)"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+  </div>
+
+  <div class="opt">
+    <div class="cap">改后 · 方案 A：橙色描边 + 橙色图标</div>
+    <div class="row">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="播放"><svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+  </div>
+
+</div>
+<div class="note">四个控制按钮统一为橙色描边 + 橙色图标的带边框按钮，风格一致；进度条无内容时滑块靠左，时间显示 00:00 / 00:00。</div>
+
+</body>
+</html>
