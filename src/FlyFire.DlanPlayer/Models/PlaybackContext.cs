@@ -12,7 +12,7 @@ public enum PlaybackContext
     /// <summary>设备共享内容（右栏共享列表 MediaItems）。</summary>
     Share = 1,
 
-    /// <summary>用户主动攒的播放列表（右栏队列 PlaylistItems）。</summary>
+    /// <summary>用户主动攒的播放列表（右栏播放列表 PlaylistItems）。</summary>
     Playlist = 2,
 
     /// <summary>本地文件：单文件序列，播完停住。</summary>

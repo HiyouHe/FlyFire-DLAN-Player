@@ -91,7 +91,7 @@ public sealed partial class MainViewModel : ObservableObject
         subtitlePositionTop = settingsService.SubtitlePositionTop;
         subtitleShowPartial = settingsService.SubtitleShowPartial;
         playMode = (PlayMode)Math.Clamp(settingsService.PlayMode, 0, 3);
-        // 启动时不自动装载磁盘存档：队列是本次会话的工作区，只有点「加载」才填入历史项
+        // 启动时不自动装载磁盘存档：播放列表是本次会话的工作区，只有点「加载」才填入历史项
         PlaylistItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsPlaylistEmpty));
 
         subtitleService.SubtitleChanged += text =>
@@ -140,6 +140,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         InitializeCommand = new AsyncRelayCommand(InitializeAsync);
         RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync, () => !IsBusy);
+        ToggleShowAllDevicesCommand = new RelayCommand(() => ShowAllDevices = !ShowAllDevices);
         SelectDeviceCommand = new AsyncRelayCommand<DlanDevice>(SelectDeviceAsync);
         PlayMediaCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Share));
         PlayFromPlaylistCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Playlist));
@@ -222,6 +223,20 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public ObservableCollection<DlanDevice> Devices { get; } = [];
+
+    /// <summary>左栏实际显示的设备：默认只显示有 ContentDirectory 共享服务的，开关打开后显示全部。</summary>
+    public IEnumerable<DlanDevice> DisplayDevices =>
+        ShowAllDevices ? Devices : Devices.Where(d => d.CanBrowseShares);
+    public int HiddenDeviceCount => Devices.Count(d => !d.CanBrowseShares);
+    public bool HasHiddenDevices => HiddenDeviceCount > 0;
+    public bool IsDeviceListEmpty => !DisplayDevices.Any();
+    public string ShowAllDevicesText => ShowAllDevices
+        ? "收起无共享设备"
+        : $"显示全部设备（{HiddenDeviceCount} 台）";
+    public string EmptyDeviceHintText => ShowAllDevices
+        ? "未发现设备，请检查网络或设备共享服务"
+        : "未发现可浏览共享的设备\n点下方按钮查看全部设备";
+
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
     public ObservableCollection<MediaItem> PlaylistItems { get; } = [];
     public ObservableCollection<UrlMediaResult> UrlCandidates { get; } = [];
@@ -246,6 +261,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string titleContext = "· 首次使用";
     [ObservableProperty] private string statusText = "正在准备播放组件";
     [ObservableProperty] private string deviceStatusText = "尚未发现共享设备";
+    [ObservableProperty] private bool showAllDevices;
     [ObservableProperty] private string sharePathText = string.Empty;
     [ObservableProperty] private string emptyHintText = "选择左侧设备后显示共享内容";
     [ObservableProperty] private bool isShareEmpty = true;
@@ -304,16 +320,38 @@ public sealed partial class MainViewModel : ObservableObject
         PlayMode.Shuffle => "随机播放",
         _ => "列表循环"
     };
-    public string PlayModeGlyph => PlayMode switch
-    {
-        PlayMode.ListLoop => "⟳",
-        PlayMode.Sequential => "→",
-        PlayMode.SingleLoop => "↻",
-        PlayMode.Shuffle => "⤨",
-        _ => "⟳"
-    };
+    /// <summary>供 XAML DataTrigger 切换模式图标（避免枚举与字符串转换的歧义）。</summary>
+    public string PlayModeKey => PlayMode.ToString();
     public string PlayModeToolTip => $"播放模式：{PlayModeText}（点击切换）";
     public bool IsPlaylistEmpty => PlaylistItems.Count == 0;
+
+    partial void OnShowAllDevicesChanged(bool value) => NotifyDeviceListChanged();
+
+    /// <summary>设备集合或显示开关变化时统一刷新左栏视图与状态文案。</summary>
+    private void NotifyDeviceListChanged()
+    {
+        OnPropertyChanged(nameof(DisplayDevices));
+        OnPropertyChanged(nameof(HiddenDeviceCount));
+        OnPropertyChanged(nameof(HasHiddenDevices));
+        OnPropertyChanged(nameof(IsDeviceListEmpty));
+        OnPropertyChanged(nameof(ShowAllDevicesText));
+        OnPropertyChanged(nameof(EmptyDeviceHintText));
+        UpdateDeviceStatusText();
+    }
+
+    private void UpdateDeviceStatusText()
+    {
+        var total = Devices.Count;
+        var browsable = Devices.Count(d => d.CanBrowseShares);
+        var hidden = total - browsable;
+        DeviceStatusText = total == 0
+            ? "未发现设备，请检查网络或设备共享服务"
+            : browsable == 0
+                ? $"发现 {total} 台设备，均未提供共享服务"
+                : ShowAllDevices
+                    ? $"发现 {total} 台设备（{browsable} 台可浏览共享）"
+                    : $"发现 {total} 台设备（{browsable} 台可浏览共享，{hidden} 台已隐藏）";
+    }
 
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
     partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
@@ -321,7 +359,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnPlayModeChanged(PlayMode value)
     {
         OnPropertyChanged(nameof(PlayModeText));
-        OnPropertyChanged(nameof(PlayModeGlyph));
+        OnPropertyChanged(nameof(PlayModeKey));
         OnPropertyChanged(nameof(PlayModeToolTip));
     }
     partial void OnIsCastingChanged(bool value)
@@ -438,6 +476,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public IAsyncRelayCommand InitializeCommand { get; }
     public IAsyncRelayCommand RefreshDevicesCommand { get; }
+    public IRelayCommand ToggleShowAllDevicesCommand { get; }
     public IAsyncRelayCommand<DlanDevice> SelectDeviceCommand { get; }
     public IAsyncRelayCommand<MediaItem> PlayMediaCommand { get; }
     public IAsyncRelayCommand<MediaItem> PlayFromPlaylistCommand { get; }
@@ -559,12 +598,7 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var device in devices)
                 Devices.Add(device);
 
-            var browsableCount = Devices.Count(d => d.CanBrowseShares);
-            DeviceStatusText = Devices.Count == 0
-                ? "未发现设备，请检查网络或设备共享服务"
-                : browsableCount == 0
-                    ? $"发现 {Devices.Count} 台设备，均未提供共享服务（灰色不可选）"
-                    : $"发现 {Devices.Count} 台设备（{browsableCount} 台可浏览共享）";
+            NotifyDeviceListChanged();
             StatusText = DeviceStatusText;
 
             if (SelectedDevice is not null)
@@ -966,7 +1000,7 @@ public sealed partial class MainViewModel : ObservableObject
             PlaylistItems.Add(item);
         StatusText = items.Count == 0
             ? "没有已保存的播放列表"
-            : $"已加载播放列表（{PlaylistItems.Count} 项，仅填入队列，不改变当前播放）";
+            : $"已加载播放列表（{PlaylistItems.Count} 项，仅填入播放列表，不改变当前播放）";
     }
 
     private void ToggleFullscreen()
@@ -1149,7 +1183,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         MediaItems.Remove(item);
         IsShareEmpty = MediaItems.Count == 0;
-        StatusText = $"已从队列移除：{item.Name}";
+        StatusText = $"已从播放列表移除：{item.Name}";
     }
 
     private void ClearQueue()
@@ -1157,7 +1191,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var item in MediaItems.Where(i => !i.IsPlaying).ToList())
             MediaItems.Remove(item);
         IsShareEmpty = MediaItems.Count == 0;
-        StatusText = "队列已清空";
+        StatusText = "播放列表已清空";
     }
 
     /// <summary>点投屏按钮时快速发现可投屏设备：短窗口 SSDP，合并进设备列表后返回可投屏集合。</summary>
@@ -1180,6 +1214,8 @@ public sealed partial class MainViewModel : ObservableObject
                     Devices[index] = device;
                 }
             }
+            // 投屏快速发现也可能补进纯投屏设备，展开视图与计数要同步
+            NotifyDeviceListChanged();
             return Devices.Where(d => d.CanCast).ToList();
         }
         catch
