@@ -342,9 +342,11 @@
                                        HorizontalAlignment="Center" FontSize="12" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock Text="单击暂停/继续 · 双击全屏 · 空格播放暂停 · Esc 还原"
-                               Foreground="#666666" FontSize="11" HorizontalAlignment="Right"
-                               VerticalAlignment="Top" Margin="0,14,16,0"
+                    <TextBlock Text="单击暂停/继续 · 双击全屏 · Esc 还原"
+                               Foreground="#9A9A9A" FontSize="11" HorizontalAlignment="Right"
+                               VerticalAlignment="Top" Margin="0,14,16,0" MaxWidth="360"
+                               TextWrapping="Wrap" TextAlignment="Right" Padding="6,3"
+                               Background="#99000000"
                                Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
                     <!-- AI 字幕叠加层：逐句实时显示，字号/位置由设置即时控制 -->
                     <Border HorizontalAlignment="Stretch"
