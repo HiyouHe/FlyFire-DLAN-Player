@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>飞火 DLAN 播放器 · 局域网设备栏筛选预览</title>
+<style>
+  :root{
+    --bg:#0A0A0A; --panel:#141414; --bar:#1C1C1C; --card:#1A1A1A;
+    --border:#333333; --text:#E8E8E8; --text2:#9A9A9A; --muted:#666666;
+    --accent:#FF6B35; --success:#4CAF50;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Microsoft YaHei","Segoe UI",sans-serif;font-size:13px;
+       padding:32px 28px 72px;}
+  h1{font-size:18px;font-weight:500;margin:0 0 6px;}
+  h2{font-size:14px;font-weight:500;margin:30px 0 12px;}
+  .lead{color:var(--text2);line-height:1.75;margin:0 0 22px;max-width:900px;}
+  .lead b{color:var(--accent);font-weight:500;}
+  .wrap{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap;}
+
+  /* 模拟真实左栏：240px 宽 */
+  .device-panel{width:240px;height:520px;background:var(--panel);
+                border:1px solid var(--border);display:flex;flex-direction:column;}
+  .panel-head{height:38px;flex:none;border-bottom:1px solid var(--border);
+              display:flex;align-items:center;padding:0 10px;gap:8px;}
+  .panel-head .title{color:var(--accent);font-size:13px;}
+  .panel-head .refresh{margin-left:auto;width:26px;height:24px;background:transparent;
+                       border:1px solid transparent;border-radius:4px;color:var(--accent);
+                       font-size:16px;cursor:pointer;}
+  .panel-head .refresh:hover{border-color:var(--accent);}
+  .device-list{flex:1;overflow:auto;padding-top:4px;}
+  .device{padding:11px 12px;border-bottom:1px solid var(--border);background:transparent;
+          cursor:pointer;transition:background .15s;}
+  .device:hover{background:#202020;}
+  .device.selected{background:#333333;box-shadow:inset 3px 0 0 var(--accent);}
+  .device.grey{background:#151515;cursor:not-allowed;opacity:.72;}
+  .device.grey:hover{background:#151515;}
+  .dev-line{display:flex;align-items:center;gap:8px;}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--success);flex:none;}
+  .grey .dot{background:#666666;}
+  .dev-name{font-size:13px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .grey .dev-name{color:#6A6A6A;}
+  .dev-ip{margin:5px 0 0 16px;font-size:11px;color:var(--text2);}
+  .dev-hint{margin:3px 0 0 16px;font-size:10px;color:var(--muted);}
+  .empty{padding:26px 18px;text-align:center;color:var(--text2);font-size:12px;line-height:1.8;}
+
+  /* 底部：按钮在上，状态文本在下 */
+  .panel-foot{flex:none;border-top:1px solid var(--border);padding:8px 10px 10px;}
+  .show-all{width:100%;height:28px;background:#2A2A2A;border:1px solid var(--border);
+            border-radius:4px;color:var(--text2);font-size:12px;cursor:pointer;
+            display:flex;align-items:center;justify-content:center;gap:6px;}
+  .show-all:hover{border-color:var(--accent);color:var(--accent);}
+  .show-all .badge{font-size:10px;color:var(--accent);}
+  .status{margin-top:8px;color:var(--text2);font-size:11px;line-height:1.6;}
+
+  .spec{flex:1;min-width:340px;max-width:620px;}
+  .stage-label{color:var(--text2);font-size:12px;margin-bottom:12px;}
+  .stage-label b{color:var(--accent);font-weight:500;}
+  table{border-collapse:collapse;width:100%;font-size:12px;}
+  th,td{border:1px solid var(--border);padding:9px 11px;text-align:left;vertical-align:top;line-height:1.65;}
+  th{background:var(--panel);color:var(--text);font-weight:500;}
+  td{color:var(--text2);}
+  td b{color:var(--text);font-weight:500;}
+  code{background:#161616;border:1px solid var(--border);border-radius:3px;
+       padding:1px 5px;color:var(--accent);font-size:11px;}
+  .hint{color:var(--text2);font-size:12px;line-height:1.8;margin-top:14px;}
+</style>
+</head>
+<body>
+
+<h1>局域网设备栏 · 默认只显示有 DLAN 共享的设备</h1>
+<p class="lead">
+  设备发现仍保留全部设备（<b>无演示数据</b>），只是<b>默认视图</b>隐藏没有 ContentDirectory 共享服务的设备——它们多数是纯投屏接收端，
+  放在共享浏览列表里只会干扰选择。左栏底部新增「显示全部设备」开关，点一下展开全部（灰显、不可选），再点收起。
+  下面这个左栏可以直接点击底部按钮体验两种状态。
+</p>
+
+<div class="wrap">
+  <div>
+    <div class="stage-label">模拟左栏（真实宽度 <b>240px</b>）· 点击底部按钮切换</div>
+    <div class="device-panel">
+      <div class="panel-head">
+        <span class="title">局域网设备</span>
+        <button class="refresh" title="刷新局域网设备列表">↻</button>
+      </div>
+      <div class="device-list" id="list"></div>
+      <div class="panel-foot">
+        <button class="show-all" id="toggle" onclick="toggleAll()">
+          <span id="caret">▾</span><span id="toggleText">显示全部设备</span><span class="badge" id="badge">（2 台）</span>
+        </button>
+        <div class="status" id="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h2>交互与实现规则</h2>
+    <table>
+      <tr><th>项目</th><th>设计</th></tr>
+      <tr><td><b>筛选依据</b></td><td>直接用现有 <code>DlanDevice.CanBrowseShares</code>（有 ContentDirectory 服务即为 true），不新增探测、不改变发现结果。</td></tr>
+      <tr><td><b>默认状态</b></td><td>只显示 <code>CanBrowseShares == true</code> 的设备；纯投屏接收端和未发现可用服务的设备默认隐藏。</td></tr>
+      <tr><td><b>展开状态</b></td><td>显示所有设备；无共享服务的设备沿用现在的灰显样式（深灰底、灰点、灰字、ServiceHint 提示），仍然<b>不可选中</b>，投屏仍走底部「投屏」菜单。</td></tr>
+      <tr><td><b>按钮位置</b></td><td>左栏底部状态栏上方，整行宽度；文字「显示全部设备（N 台）」/「收起无共享设备」，N 为当前隐藏的无共享设备数。</td></tr>
+      <tr><td><b>按钮可见性</b></td><td>N = 0 时按钮隐藏，避免无意义开关；此时若可共享设备也为 0，列表显示空态「未发现可浏览共享的设备」。</td></tr>
+      <tr><td><b>状态栏文案</b></td><td>收起：「发现 5 台设备（3 台可浏览共享，2 台已隐藏）」；展开：「发现 5 台设备（3 台可浏览共享）」。</td></tr>
+      <tr><td><b>刷新 / 投屏发现</b></td><td>刷新设备后保留开关状态，不强制回到收起；投屏快速发现仍会把纯投屏设备加入设备集合，展开后可见。</td></tr>
+      <tr><td><b>VM 改动</b></td><td>新增 <code>ShowAllDevices</code>（默认 false）、<code>HiddenDeviceCount</code>、<code>DisplayDevices</code>（按开关过滤 Devices）、<code>ToggleShowAllDevicesCommand</code>；列表 ItemsSource 改绑 <code>DisplayDevices</code>，设备增删与开关切换时通知刷新。</td></tr>
+    </table>
+    <p class="hint">注：这只是界面设计预览，不是正式代码。确认后说「开始编码」，我会改 XAML 与 ViewModel、升版并发布。</p>
+  </div>
+</div>
+
+<script>
+  var devices = [
+    {name:'客厅 NAS',       ip:'192.168.1.10', hint:'可浏览共享',            share:true,  selected:true},
+    {name:'主卧电视',       ip:'192.168.1.20', hint:'投屏接收端 · 无共享服务', share:false, selected:false},
+    {name:'书房电脑',       ip:'192.168.1.31', hint:'可浏览共享',            share:true,  selected:false},
+    {name:'小米盒子',       ip:'192.168.1.45', hint:'投屏接收端 · 无共享服务', share:false, selected:false},
+    {name:'客厅电视',       ip:'192.168.1.50', hint:'可浏览共享',            share:true,  selected:false}
+  ];
+  var showAll = false;
+  function render(){
+    var list = document.getElementById('list');
+    var visible = devices.filter(function(d){ return showAll || d.share; });
+    if (visible.length === 0) {
+      list.innerHTML = '<div class="empty">未发现可浏览共享的设备<br>点下方按钮查看全部设备</div>';
+    } else {
+      list.innerHTML = visible.map(function(d){
+        return '<div class="device' + (d.share ? '' : ' grey') + (d.selected ? ' selected' : '') + '">' +
+          '<div class="dev-line"><span class="dot"></span><span class="dev-name">' + d.name + '</span></div>' +
+          '<div class="dev-ip">' + d.ip + '</div>' +
+          '<div class="dev-hint">' + d.hint + '</div></div>';
+      }).join('');
+    }
+    var hidden = devices.filter(function(d){ return !d.share; }).length;
+    document.getElementById('badge').textContent = '（' + hidden + ' 台）';
+    document.getElementById('caret').textContent = showAll ? '▴' : '▾';
+    document.getElementById('toggleText').textContent = showAll ? '收起无共享设备' : '显示全部设备';
+    document.getElementById('toggle').style.display = hidden === 0 ? 'none' : 'flex';
+    var browsable = devices.filter(function(d){ return d.share; }).length;
+    document.getElementById('status').textContent = '发现 ' + devices.length + ' 台设备（' + browsable + ' 台可浏览共享' +
+      (showAll ? '）' : '，' + hidden + ' 台已隐藏）');
+  }
+  function toggleAll(){ showAll = !showAll; render(); }
+  render();
+</script>
+</body>
+</html>
