@@ -7,7 +7,7 @@ using FlyFire.DlanPlayer.Models;
 namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
-/// 通过 DLNA AVTransport SOAP 投屏：SetAVTransportURI + Play，并支持 Seek/Pause/Stop 用于持续跟播。
+/// 通过 DLNA AVTransport SOAP 投屏：SetAVTransportURI + Play，并支持 Seek/Pause/Stop 用于指令同步。
 /// 局域网直连（禁用系统代理），与发现/浏览服务保持一致。
 /// </summary>
 public sealed class CastService : ICastService

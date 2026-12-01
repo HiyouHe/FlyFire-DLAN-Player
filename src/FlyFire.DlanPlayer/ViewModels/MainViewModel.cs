@@ -24,14 +24,11 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
-    // 投屏跟播状态
+    // 投屏状态：起点对齐一次，之后仅同步播放/暂停与用户拖动，不做周期性 Seek
     private CancellationTokenSource? castFollowCts;
     private DlanDevice? castingDevice;
     private string? castingSharedUrl;
     private bool previousMuteBeforeCast;
-    private long lastCastPosition = -1;
-    private bool lastCastPlaying = true;
-    private DateTime lastCastSeekAt = DateTime.MinValue;
     private int castFailureCount;
 
     private AppScene previousScene = AppScene.Welcome;
@@ -111,7 +108,19 @@ public sealed partial class MainViewModel : ObservableObject
         PlayMediaCommand = new AsyncRelayCommand<MediaItem>(PlayMediaAsync);
         OpenLocalFileCommand = new AsyncRelayCommand(OpenLocalFileAsync);
         GoBackCommand = new AsyncRelayCommand(GoBackAsync, () => browseHistory.Count > 0);
-        PlayPauseCommand = new RelayCommand(() => playbackService.PlayPause());
+        PlayPauseCommand = new RelayCommand(() =>
+        {
+            playbackService.PlayPause();
+            // 指令同步：投屏中本地播放/暂停时推一次对应指令，之后由接收端自行播放
+            var device = castingDevice;
+            if (IsCasting && device is not null)
+            {
+                var nowPlaying = playbackService.IsPlaying;
+                _ = PushCastActionAsync(
+                    () => nowPlaying ? castService.PlayAsync(device) : castService.PauseAsync(device),
+                    nowPlaying ? "继续" : "暂停");
+            }
+        });
         StopCommand = new RelayCommand(() =>
         {
             if (IsCasting)
@@ -238,6 +247,11 @@ public sealed partial class MainViewModel : ObservableObject
         var seconds = (long)Math.Clamp(Math.Round(value), 0, max);
         playbackService.Time = seconds;
         TimeSeconds = seconds;
+
+        // 指令同步：投屏中用户拖动进度条时推一次 Seek；不做周期性纠偏，避免接收端反复缓冲卡顿
+        var device = castingDevice;
+        if (IsCasting && device is not null)
+            _ = PushCastActionAsync(() => castService.SeekAsync(device, seconds), "跳转");
     }
 
     partial void OnTimeSecondsChanged(long value) => OnPropertyChanged(nameof(TimeText));
@@ -720,7 +734,7 @@ public sealed partial class MainViewModel : ObservableObject
         string? sharedUrl = null;
         try
         {
-            // 起点对齐本地当前进度；之后由跟播循环持续纠偏
+            // 起点对齐本地当前进度；之后由用户操作（播放/暂停/拖动）指令同步，不做周期性纠偏
             var startSeconds = Math.Max(0, playbackService.Time);
             var mediaToCast = SelectedMedia;
             if (IsLocalFile(SelectedMedia))
@@ -756,13 +770,10 @@ public sealed partial class MainViewModel : ObservableObject
             playbackService.IsMuted = true;
             IsLocalMuted = true;
             IsCasting = true;
-            lastCastPosition = startSeconds;
-            lastCastPlaying = true;
-            lastCastSeekAt = DateTime.UtcNow;
             castFailureCount = 0;
             StartCastFollow();
 
-            CastStatusText = $"已投屏到 {device.Name}（跟播中，本地已静音）" +
+            CastStatusText = $"已投屏到 {device.Name}（投屏中，本地已静音；播放/暂停/拖动会同步）" +
                 (sharedUrl is null ? string.Empty : " · 本地文件已分享");
             StatusText = CastStatusText;
         }
@@ -808,8 +819,9 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 持续跟播：本地保持播放作为时钟源，每秒检查一次；播放状态变化立即同步，
-    /// 进度偏差超过 2 秒且距上次纠偏至少 2 秒才发 Seek，避免接收端频繁缓冲。
+    /// 指令同步策略：起点对齐一次后，接收端自行播放，不再周期性 Seek。
+    /// 播放/暂停与拖动跳转由用户操作即时推送（见 PlayPauseCommand / Seek）。
+    /// 本循环仅做兜底：本地媒体被清空（停止/换片）时自动结束投屏。
     /// </summary>
     private async Task CastFollowLoopAsync(CancellationToken token)
     {
@@ -821,33 +833,11 @@ public sealed partial class MainViewModel : ObservableObject
                 var device = castingDevice;
                 if (device is null || !IsCasting)
                     break;
-                // 本地已停止或切换到无媒体状态：跟播结束
+                // 本地媒体被清空：结束投屏并恢复本地声音
                 if (playbackService.MediaPlayer?.Media is null)
                 {
-                    RunOnUi(() => StopCast("本地播放已停止，跟播结束"));
+                    RunOnUi(() => StopCast("本地播放已停止，投屏结束"));
                     break;
-                }
-
-                var playing = playbackService.IsPlaying;
-                var position = Math.Max(0, playbackService.Time);
-
-                if (playing != lastCastPlaying)
-                {
-                    if (playing)
-                        await castService.PlayAsync(device, token);
-                    else
-                        await castService.PauseAsync(device, token);
-                    lastCastPlaying = playing;
-                    castFailureCount = 0;
-                }
-
-                if (playing && Math.Abs(position - lastCastPosition) >= 2 &&
-                    DateTime.UtcNow - lastCastSeekAt >= TimeSpan.FromSeconds(2))
-                {
-                    await castService.SeekAsync(device, position, token);
-                    lastCastPosition = position;
-                    lastCastSeekAt = DateTime.UtcNow;
-                    castFailureCount = 0;
                 }
             }
             catch (OperationCanceledException)
@@ -856,12 +846,31 @@ public sealed partial class MainViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                castFailureCount++;
-                if (castFailureCount >= 3)
-                {
-                    RunOnUi(() => StopCast($"跟播中断：{ex.Message}"));
-                    break;
-                }
+                RunOnUi(() => StopCast($"投屏状态检查失败：{ex.Message}"));
+                break;
+            }
+        }
+    }
+
+    /// <summary>推送单次投屏指令（播放/暂停/跳转），连续失败 3 次自动停止投屏。</summary>
+    private async Task PushCastActionAsync(Func<Task> action, string actionName)
+    {
+        try
+        {
+            await action();
+            castFailureCount = 0;
+        }
+        catch (Exception ex)
+        {
+            castFailureCount++;
+            if (castFailureCount >= 3)
+            {
+                RunOnUi(() => StopCast($"投屏{actionName}连续失败：{ex.Message}"));
+                castFailureCount = 0;
+            }
+            else
+            {
+                RunOnUi(() => { CastStatusText = $"投屏{actionName}失败，可重试（{castFailureCount}/3）"; });
             }
         }
     }

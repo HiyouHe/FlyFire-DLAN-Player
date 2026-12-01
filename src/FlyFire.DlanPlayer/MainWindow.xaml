@@ -464,12 +464,12 @@
                             <ContextMenu x:Name="CastMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
                         </Button.ContextMenu>
                     </Button>
-                    <!-- 投屏时本地自动静音；此按钮仅在跟播期间显示，点一下恢复本地声音 -->
+                    <!-- 投屏时本地自动静音；此按钮仅在投屏期间显示，点一下恢复本地声音 -->
                     <Button Style="{StaticResource AccentChipButton}" Margin="8,0,0,0"
                             Content="{Binding LocalSoundButtonText}"
                             Command="{Binding ToggleLocalMuteCommand}"
                             Visibility="{Binding IsCasting, Converter={StaticResource BoolToVisibility}}"
-                            ToolTip="投屏跟播时本地静音，点此恢复声音"/>
+                            ToolTip="投屏时本地静音，点此恢复声音"/>
                     <Button Style="{StaticResource ChipButton}" Content="队列" Margin="8,0,0,0"
                             Command="{Binding ToggleQueueCommand}"/>
                     <Button Style="{StaticResource AccentChipButton}" Content="全屏" Margin="8,0,0,0"

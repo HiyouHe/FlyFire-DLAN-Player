@@ -212,7 +212,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public bool IsPlaying => mediaPlayer?.IsPlaying ?? false;
 
-    /// <summary>静音状态：投屏跟播时本地保持播放但静音，用户可手动恢复。</summary>
+    /// <summary>静音状态：投屏时本地保持播放但静音，用户可手动恢复。</summary>
     public bool IsMuted
     {
         get => mediaPlayer?.Mute ?? false;

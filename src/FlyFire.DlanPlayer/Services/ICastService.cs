@@ -9,7 +9,7 @@ public interface ICastService
     Task CastAsync(DlanDevice device, MediaItem media, long startSeconds = 0,
         CancellationToken cancellationToken = default);
 
-    /// <summary>按相对时间跳转（持续跟播纠偏）。</summary>
+    /// <summary>按相对时间跳转（用户拖动进度条时同步一次）。</summary>
     Task SeekAsync(DlanDevice device, long seconds, CancellationToken cancellationToken = default);
 
     /// <summary>暂停渲染端。</summary>
