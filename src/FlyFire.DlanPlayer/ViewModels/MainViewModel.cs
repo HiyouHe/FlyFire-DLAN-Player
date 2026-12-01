@@ -131,6 +131,14 @@ public sealed partial class MainViewModel : ObservableObject
                 IsSubtitleOn = false;
                 SubtitleText = string.Empty;
             }
+            // 清空上次播放状态：否则投屏按钮仍认为有可投内容，会把上次播放的媒体投出去
+            SelectedMedia = null;
+            PlayingName = string.Empty;
+            PlayingMeta = string.Empty;
+            IsPlaying = false;
+            IsPlaybackUnavailable = false;
+            foreach (var media in MediaItems)
+                media.IsPlaying = false;
             TimeSeconds = 0;
             LengthSeconds = 0;
             PlaybackRate = 1f;
@@ -150,7 +158,7 @@ public sealed partial class MainViewModel : ObservableObject
         RemoveFromQueueCommand = new RelayCommand<MediaItem>(RemoveFromQueue);
         ClearQueueCommand = new RelayCommand(ClearQueue);
         ToggleQueueCommand = new RelayCommand(() => IsQueuePanelOpen = !IsQueuePanelOpen);
-        CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync);
+        CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync, _ => CanCast);
         StopCastCommand = new RelayCommand(() => StopCast());
         ToggleLocalMuteCommand = new RelayCommand(ToggleLocalMute);
         ClearCacheCommand = new RelayCommand(ClearCache);
@@ -220,6 +228,21 @@ public sealed partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CastButtonText));
         OnPropertyChanged(nameof(CastingDeviceUsn));
+        OnPropertyChanged(nameof(CanCast));
+        OnPropertyChanged(nameof(CastButtonToolTip));
+        CastToDeviceCommand.NotifyCanExecuteChanged();
+    }
+    partial void OnSelectedMediaChanged(MediaItem? value)
+    {
+        OnPropertyChanged(nameof(CanCast));
+        OnPropertyChanged(nameof(CastButtonToolTip));
+        CastToDeviceCommand.NotifyCanExecuteChanged();
+    }
+    partial void OnSceneChanged(AppScene value)
+    {
+        OnPropertyChanged(nameof(CanCast));
+        OnPropertyChanged(nameof(CastButtonToolTip));
+        CastToDeviceCommand.NotifyCanExecuteChanged();
     }
 
     public string VersionText => AppVersion.Display;
@@ -238,8 +261,22 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>投屏按钮文字：投屏中显示「停止投屏」，否则「投屏」；点击均弹设备菜单。</summary>
     public string CastButtonText => IsCasting ? "停止投屏" : "投屏";
 
+    /// <summary>
+    /// 投屏按钮/菜单是否可用：投屏中始终可用（可停止/切换）；否则仅本机处于播放或全屏场景、
+    /// 且有可播媒体时可用，避免本机未播放时把上次播放的媒体投出去。
+    /// </summary>
+    public bool CanCast => IsCasting ||
+        (Scene is AppScene.Playing or AppScene.Fullscreen && SelectedMedia is { IsPlayable: true });
+
     /// <summary>当前投屏设备的 USN，供按钮菜单标注「投屏中」。</summary>
     public string? CastingDeviceUsn => castingDevice?.Usn;
+
+    /// <summary>投屏按钮提示：不可用时说明原因，可用时说明操作。</summary>
+    public string CastButtonToolTip => IsCasting
+        ? "点击可停止投屏、切换设备或用当前内容重新投屏"
+        : CanCast
+            ? "点击选择设备投屏（从本机当前进度开始）"
+            : "请先播放本地文件或设备共享内容，再投屏";
 
     private static string FormatTime(long seconds)
     {
@@ -736,7 +773,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         if (IsCasting)
-            StopCast();
+            await StopCastAndClearAsync("切换到新的投屏，已清空上一接收端");
 
         StatusText = $"正在投屏到 {device.Name}…";
         CastStatusText = StatusText;
@@ -881,7 +918,27 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>用户点「停止投屏」：立即更新本机状态，接收端清空在后台执行。</summary>
     private void StopCast(string? message = null)
+    {
+        var clearTask = StopCastCore(message);
+        if (clearTask is not null)
+            _ = clearTask;
+    }
+
+    /// <summary>
+    /// 下一次投屏前的停止：等待接收端清空完成后再返回，
+    /// 避免 ClearQueue / 空 URI 与新投屏的 SetAVTransportURI 竞态。
+    /// </summary>
+    private async Task StopCastAndClearAsync(string? message = null)
+    {
+        var clearTask = StopCastCore(message);
+        if (clearTask is not null)
+            await clearTask;
+    }
+
+    /// <summary>停止投屏的公共状态处理；返回需要后台执行的接收端清空任务。</summary>
+    private Task? StopCastCore(string? message = null)
     {
         CastLog.Write($"投屏结束：{message ?? "用户停止"}");
         castDiagCts?.Cancel();
@@ -891,16 +948,39 @@ public sealed partial class MainViewModel : ObservableObject
         var sharedUrl = castingSharedUrl;
         castingSharedUrl = null;
 
-        if (device is not null)
-            _ = Task.Run(async () => { try { await castService.StopAsync(device); } catch { } });
-        if (sharedUrl is not null)
-            localMediaShare.Release(sharedUrl);
-
+        // 本机状态立即恢复
         playbackService.IsMuted = previousMuteBeforeCast;
         IsLocalMuted = previousMuteBeforeCast;
         IsCasting = false;
         CastStatusText = message ?? "已停止投屏";
         StatusText = CastStatusText;
+
+        if (device is null)
+        {
+            if (sharedUrl is not null)
+                localMediaShare.Release(sharedUrl);
+            return null;
+        }
+
+        return Task.Run(() => ClearReceiverAsync(device, sharedUrl));
+    }
+
+    /// <summary>清空接收端当前媒体（Stop + ClearQueue + 空 URI），最后释放本地分享 URL。</summary>
+    private async Task ClearReceiverAsync(DlanDevice device, string? sharedUrl)
+    {
+        try
+        {
+            await castService.StopAndClearAsync(device);
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"清空接收端失败：{ex.Message}");
+        }
+        finally
+        {
+            if (sharedUrl is not null)
+                localMediaShare.Release(sharedUrl);
+        }
     }
 
     private void ToggleLocalMute()

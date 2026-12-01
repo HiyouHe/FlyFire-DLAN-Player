@@ -448,6 +448,9 @@ public partial class MainWindow : Window
     {
         if (sender is not Button btn || viewModel is null)
             return;
+        // 双保险：本机无可播内容且未投屏时不允许打开投屏菜单
+        if (!viewModel.CanCast)
+            return;
 
         void RebuildMenu(IReadOnlyList<DlanDevice>? devices = null)
         {

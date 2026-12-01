@@ -117,6 +117,12 @@
                 <Setter Property="BorderBrush" Value="#FF6B35"/>
                 <Setter Property="Foreground" Value="White"/>
             </Trigger>
+            <!-- 本机无可播内容且未投屏时置灰，放最后以覆盖 IsMouseOver -->
+            <DataTrigger Binding="{Binding CanCast}" Value="False">
+                <Setter Property="Background" Value="#1F1F1F"/>
+                <Setter Property="BorderBrush" Value="#333333"/>
+                <Setter Property="Foreground" Value="#666666"/>
+            </DataTrigger>
         </Style.Triggers>
     </Style>
 

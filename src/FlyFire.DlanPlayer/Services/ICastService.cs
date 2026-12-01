@@ -21,6 +21,12 @@ public interface ICastService
     /// <summary>停止渲染端播放。</summary>
     Task StopAsync(DlanDevice device, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// 停止并清空渲染端当前媒体：Stop → ClearQueue → 空 URI / 空元数据。
+    /// 各步独立容错，某台设备不支持的步骤会被跳过并记录，不影响其余步骤。
+    /// </summary>
+    Task StopAndClearAsync(DlanDevice device, CancellationToken cancellationToken = default);
+
     /// <summary>读取渲染端当前播放位置（秒）；设备不支持或解析失败时返回 null。</summary>
     Task<long?> GetPositionSecondsAsync(DlanDevice device, CancellationToken cancellationToken = default);
 }

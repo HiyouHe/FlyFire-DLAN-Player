@@ -95,6 +95,53 @@ public sealed class CastService : ICastService
         [("InstanceID", "0")], cancellationToken);
 
     /// <summary>
+    /// 停止并清空渲染端当前媒体：Stop → ClearQueue → SetAVTransportURI(空)。
+    /// 每一步独立容错：设备不支持的动作记日志后跳过，保证不会因单步失败中断清理。
+    /// </summary>
+    public async Task StopAndClearAsync(DlanDevice device, CancellationToken cancellationToken = default)
+    {
+        var controlUrl = device.AvTransportControlUrl;
+        var serviceType = GetServiceType(device);
+
+        // 1) 停止当前播放
+        try
+        {
+            await SendAsync(controlUrl, serviceType, "Stop", [("InstanceID", "0")], cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"清空接收端 Stop 失败（继续）：{ex.Message}");
+        }
+
+        // 2) 清空播放队列（部分设备不支持此动作）
+        try
+        {
+            await SendAsync(controlUrl, serviceType, "ClearQueue", [("InstanceID", "0")], cancellationToken);
+            CastLog.Write("清空接收端 ClearQueue 成功");
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"清空接收端 ClearQueue 不支持/失败（继续）：{ex.Message}");
+        }
+
+        // 3) 用空 URI + 空元数据覆盖，让接收端彻底清掉当前媒体信息与画面
+        try
+        {
+            await SendAsync(controlUrl, serviceType, "SetAVTransportURI",
+            [
+                ("InstanceID", "0"),
+                ("CurrentURI", string.Empty),
+                ("CurrentURIMetaData", string.Empty)
+            ], cancellationToken);
+            CastLog.Write("清空接收端 SetAVTransportURI(空) 成功");
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"清空接收端 SetAVTransportURI(空) 不支持/失败（继续）：{ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// 读取渲染端 REL_TIME（当前播放位置）。不同设备返回格式不一（HH:MM:SS / H:MM:SS / 秒数），
     /// 解析失败返回 null，由调用方决定降级策略。
     /// </summary>
