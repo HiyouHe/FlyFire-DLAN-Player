@@ -459,7 +459,7 @@
                     <Button Style="{StaticResource AccentChipButton}" Content="AI字幕" Margin="8,0,0,0"
                             Command="{Binding ToggleSubtitleCommand}" ToolTip="{Binding SubtitleStatus}"/>
                     <Button Style="{StaticResource CastButton}" Content="{Binding CastButtonText}" Margin="8,0,0,0"
-                            Click="CastButton_Click" ToolTip="投屏 / 停止投屏">
+                            Click="CastButton_Click" ToolTip="点击选择设备投屏；投屏中可停止、切换设备或用当前内容重新投屏">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="CastMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
                         </Button.ContextMenu>

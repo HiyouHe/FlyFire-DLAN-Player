@@ -449,45 +449,57 @@ public partial class MainWindow : Window
         if (sender is not Button btn || viewModel is null)
             return;
 
-        // 投屏中：按钮本身就是「停止投屏」，点击直接结束并恢复本地声音，不再弹菜单
-        if (viewModel.IsCasting)
+        void RebuildMenu(IReadOnlyList<DlanDevice>? devices = null)
         {
-            viewModel.StopCastCommand.Execute(null);
-            return;
+            CastMenu.Items.Clear();
+            // 投屏中：菜单首项「停止投屏」；点设备（含当前设备）则用本机当前媒体重新投屏
+            if (viewModel.IsCasting)
+            {
+                var stopItem = new MenuItem { Header = "停止投屏（恢复本地声音）" };
+                stopItem.Click += (_, _) => viewModel.StopCastCommand.Execute(null);
+                CastMenu.Items.Add(stopItem);
+                CastMenu.Items.Add(new Separator());
+            }
+            if (devices is null)
+            {
+                CastMenu.Items.Add(new MenuItem
+                {
+                    Header = "正在发现可投屏设备…",
+                    IsEnabled = false,
+                    Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
+                });
+            }
+            else if (devices.Count == 0)
+            {
+                CastMenu.Items.Add(new MenuItem
+                {
+                    Header = "未发现支持投屏的设备",
+                    IsEnabled = false,
+                    Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
+                });
+            }
+            else
+            {
+                foreach (var device in devices)
+                {
+                    var isCurrent = viewModel.IsCasting &&
+                        string.Equals(device.Usn, viewModel.CastingDeviceUsn, StringComparison.OrdinalIgnoreCase);
+                    var header = $"{device.Name} ({device.IpAddress})" +
+                        (isCurrent ? " · 投屏中（点击用当前内容重新投屏）" : string.Empty);
+                    var item = new MenuItem { Header = header, Tag = device };
+                    item.Click += (_, _) => viewModel.CastToDeviceCommand.Execute(device);
+                    CastMenu.Items.Add(item);
+                }
+            }
         }
 
-        // 未投屏：先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
-        CastMenu.Items.Clear();
-        CastMenu.Items.Add(new MenuItem
-        {
-            Header = "正在发现可投屏设备…",
-            IsEnabled = false,
-            Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
-        });
+        // 先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
+        RebuildMenu();
         CastMenu.PlacementTarget = btn;
         CastMenu.IsOpen = true;
 
         var targets = await viewModel.DiscoverCastDevicesAsync();
-
-        CastMenu.Items.Clear();
-        if (targets.Count == 0)
-        {
-            CastMenu.Items.Add(new MenuItem
-            {
-                Header = "未发现支持投屏的设备",
-                IsEnabled = false,
-                Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
-            });
-        }
-        else
-        {
-            foreach (var device in targets)
-            {
-                var item = new MenuItem { Header = $"{device.Name} ({device.IpAddress})", Tag = device };
-                item.Click += (_, _) => viewModel.CastToDeviceCommand.Execute(device);
-                CastMenu.Items.Add(item);
-            }
-        }
+        RebuildMenu(targets);
     }
 
     private void MainWindow_KeyDown(object sender, KeyEventArgs e)

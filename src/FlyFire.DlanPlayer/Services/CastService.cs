@@ -34,6 +34,8 @@ public sealed class CastService : ICastService
         if (string.IsNullOrWhiteSpace(media.Uri))
             throw new InvalidOperationException("该媒体没有可投屏的网络地址。");
 
+        CastLog.Write($"投屏开始 device={device.Name} ip={device.IpAddress} uri={media.Uri} 起点={startSeconds}s 时长={media.DurationSeconds}s");
+
         var serviceType = GetServiceType(device);
         var metadata = BuildDidl(media);
         // XElement 会自行转义内容，传入的原始 XML 不能预先 Escape，
@@ -60,8 +62,12 @@ public sealed class CastService : ICastService
 
             await Task.Delay(400, cancellationToken);
             var actual = await GetPositionSecondsAsync(device, cancellationToken);
+            CastLog.Write($"起点校验 目标={startSeconds}s 读回={actual?.ToString() ?? "不支持"}s");
             if (actual is not null && Math.Abs(actual.Value - startSeconds) > 3)
+            {
+                CastLog.Write($"起点偏差>{3}s，补一次 Seek");
                 await SeekAsync(device, startSeconds, cancellationToken);
+            }
         }
     }
 
@@ -223,11 +229,19 @@ public sealed class CastService : ICastService
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
+        {
+            CastLog.Write($"SOAP {action} 失败 HTTP {(int)response.StatusCode} {response.ReasonPhrase}");
             throw new InvalidOperationException(
                 $"投屏 {action} 失败：设备返回 {(int)response.StatusCode} {response.ReasonPhrase}");
+        }
         if (body.Contains("<s:Fault", StringComparison.OrdinalIgnoreCase) ||
             body.Contains("SOAP-ENV:Fault", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"投屏 {action} 被设备拒绝：{ExtractFault(body)}");
+        {
+            var fault = ExtractFault(body);
+            CastLog.Write($"SOAP {action} 被拒绝：{fault}");
+            throw new InvalidOperationException($"投屏 {action} 被设备拒绝：{fault}");
+        }
+        CastLog.Write($"SOAP {action} ok");
         return body;
     }
 

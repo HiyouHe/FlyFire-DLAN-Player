@@ -29,6 +29,7 @@ public sealed partial class MainViewModel : ObservableObject
     private string? castingSharedUrl;
     private bool previousMuteBeforeCast;
     private int castFailureCount;
+    private CancellationTokenSource? castDiagCts;
 
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
@@ -215,7 +216,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
     partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
-    partial void OnIsCastingChanged(bool value) => OnPropertyChanged(nameof(CastButtonText));
+    partial void OnIsCastingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CastButtonText));
+        OnPropertyChanged(nameof(CastingDeviceUsn));
+    }
 
     public string VersionText => AppVersion.Display;
     public IPlaybackService PlaybackService => playbackService;
@@ -230,8 +235,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>投屏时本地静音开关文案：当前静音则点一下恢复声音。</summary>
     public string LocalSoundButtonText => IsLocalMuted ? "本地声音" : "本地静音";
 
-    /// <summary>投屏按钮文字：投屏中显示「停止投屏」，否则「投屏」。</summary>
+    /// <summary>投屏按钮文字：投屏中显示「停止投屏」，否则「投屏」；点击均弹设备菜单。</summary>
     public string CastButtonText => IsCasting ? "停止投屏" : "投屏";
+
+    /// <summary>当前投屏设备的 USN，供按钮菜单标注「投屏中」。</summary>
+    public string? CastingDeviceUsn => castingDevice?.Usn;
 
     private static string FormatTime(long seconds)
     {
@@ -772,9 +780,10 @@ public sealed partial class MainViewModel : ObservableObject
             IsLocalMuted = true;
             IsCasting = true;
             castFailureCount = 0;
+            StartCastDiagnostic();
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
-            CastStatusText = $"已投屏到 {device.Name}（接收端自行播放；本机换片/停止不影响投屏，点「停止投屏」结束）" +
+            CastStatusText = $"已投屏到 {device.Name}（接收端自行播放；本机换片/停止不影响投屏，点菜单「停止投屏」结束）" +
                 (sharedUrl is null ? string.Empty : " · 本地文件已分享");
             StatusText = CastStatusText;
         }
@@ -835,8 +844,48 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 只读诊断巡检：每 15 秒读一次接收端真实进度并写入 cast.log，
+    /// 用于排查「接收端自行停止」。只读、不 Seek、不停播、不改任何投屏状态。
+    /// </summary>
+    private void StartCastDiagnostic()
+    {
+        castDiagCts?.Cancel();
+        castDiagCts = new CancellationTokenSource();
+        _ = Task.Run(() => CastDiagnosticLoopAsync(castDiagCts.Token));
+    }
+
+    private async Task CastDiagnosticLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(15), token);
+                var device = castingDevice;
+                if (device is null || !IsCasting)
+                    break;
+
+                var remote = await castService.GetPositionSecondsAsync(device, token);
+                var local = Math.Max(0, playbackService.Time);
+                if (remote is null)
+                    CastLog.Write($"巡检：{device.Name} 进度读取失败/不支持（本机 {local}s）— 接收端可能已停止或设备不支持 GetPositionInfo");
+                else
+                    CastLog.Write($"巡检：{device.Name} 接收端 {remote}s / 本机 {local}s / 差 {local - remote.Value}s");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            CastLog.Write($"巡检异常（不影响投屏）：{ex.Message}");
+        }
+    }
+
     private void StopCast(string? message = null)
     {
+        CastLog.Write($"投屏结束：{message ?? "用户停止"}");
+        castDiagCts?.Cancel();
+        castDiagCts = null;
         var device = castingDevice;
         castingDevice = null;
         var sharedUrl = castingSharedUrl;
