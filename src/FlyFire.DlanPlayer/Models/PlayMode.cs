@@ -1,7 +1,7 @@
 namespace FlyFire.DlanPlayer.Models;
 
 /// <summary>
-/// 播放模式，作用于当前播放序列（播放列表非空时用播放列表，否则退回设备共享列表）。
+/// 播放模式，作用于当前播放上下文对应的序列（共享列表 / 播放列表 / 单文件）。
 /// </summary>
 public enum PlayMode
 {

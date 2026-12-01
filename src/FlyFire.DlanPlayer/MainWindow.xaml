@@ -454,7 +454,7 @@
                                                             <ColumnDefinition Width="Auto"/>
                                                         </Grid.ColumnDefinitions>
                                                         <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="4"
-                                                                Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                Command="{Binding DataContext.PlayFromPlaylistCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                 CommandParameter="{Binding}">
                                                             <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
                                                                        TextTrimming="CharacterEllipsis" Margin="4,0"/>

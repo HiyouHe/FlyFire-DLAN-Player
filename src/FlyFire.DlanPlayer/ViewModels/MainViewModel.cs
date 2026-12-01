@@ -40,6 +40,9 @@ public sealed partial class MainViewModel : ObservableObject
     private string currentObjectId = "0";
     private string downloadSourceLabel = string.Empty;
 
+    // 本次播放的来源：切集只在这个上下文对应的序列里取项，磁盘存档不能抢走当前序列
+    private PlaybackContext playbackContext = PlaybackContext.None;
+
     public MainViewModel(
         IDlanDiscoveryService discoveryService,
         IShareBrowseService shareService,
@@ -88,8 +91,7 @@ public sealed partial class MainViewModel : ObservableObject
         subtitlePositionTop = settingsService.SubtitlePositionTop;
         subtitleShowPartial = settingsService.SubtitleShowPartial;
         playMode = (PlayMode)Math.Clamp(settingsService.PlayMode, 0, 3);
-        foreach (var saved in playlistService.Load())
-            PlaylistItems.Add(saved);
+        // 启动时不自动装载磁盘存档：队列是本次会话的工作区，只有点「加载」才填入历史项
         PlaylistItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsPlaylistEmpty));
 
         subtitleService.SubtitleChanged += text =>
@@ -139,7 +141,8 @@ public sealed partial class MainViewModel : ObservableObject
         InitializeCommand = new AsyncRelayCommand(InitializeAsync);
         RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync, () => !IsBusy);
         SelectDeviceCommand = new AsyncRelayCommand<DlanDevice>(SelectDeviceAsync);
-        PlayMediaCommand = new AsyncRelayCommand<MediaItem>(PlayMediaAsync);
+        PlayMediaCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Share));
+        PlayFromPlaylistCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Playlist));
         OpenLocalFileCommand = new AsyncRelayCommand(OpenLocalFileAsync);
         GoBackCommand = new AsyncRelayCommand(GoBackAsync, () => browseHistory.Count > 0);
         PlayPauseCommand = new RelayCommand(() =>
@@ -167,6 +170,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
             // 清空上次播放状态：否则投屏按钮仍认为有可投内容，会把上次播放的媒体投出去
             SelectedMedia = null;
+            playbackContext = PlaybackContext.None;
             PlayingName = string.Empty;
             PlayingMeta = string.Empty;
             IsPlaying = false;
@@ -205,7 +209,7 @@ public sealed partial class MainViewModel : ObservableObject
         DownloadSubtitleModelCommand = new AsyncRelayCommand(DownloadSubtitleModelAsync, () => !IsBusy);
         DeleteSubtitleModelCommand = new RelayCommand(DeleteSubtitleModel);
         PlayAddressCommand = new AsyncRelayCommand(PlayAddressAsync, () => !IsBusy);
-        PickUrlCandidateCommand = new RelayCommand<UrlMediaResult>(PlayUrlCandidate);
+        PickUrlCandidateCommand = new AsyncRelayCommand<UrlMediaResult>(PlayUrlCandidateAsync);
         CyclePlayModeCommand = new RelayCommand(CyclePlayMode);
         AddCurrentToPlaylistCommand = new RelayCommand(() => AddToPlaylist(SelectedMedia), () => SelectedMedia is { IsPlayable: true });
         AddToPlaylistCommand = new RelayCommand<MediaItem>(AddToPlaylist);
@@ -436,6 +440,7 @@ public sealed partial class MainViewModel : ObservableObject
     public IAsyncRelayCommand RefreshDevicesCommand { get; }
     public IAsyncRelayCommand<DlanDevice> SelectDeviceCommand { get; }
     public IAsyncRelayCommand<MediaItem> PlayMediaCommand { get; }
+    public IAsyncRelayCommand<MediaItem> PlayFromPlaylistCommand { get; }
     public IAsyncRelayCommand OpenLocalFileCommand { get; }
     public IAsyncRelayCommand GoBackCommand { get; }
     public IRelayCommand PlayPauseCommand { get; }
@@ -664,7 +669,8 @@ public sealed partial class MainViewModel : ObservableObject
         GoBackCommand.NotifyCanExecuteChanged();
     }
 
-    private async Task PlayMediaAsync(MediaItem? item)
+    /// <summary>context 为 null 时保持当前上下文（内部切集用）；命令调用时显式传入来源。</summary>
+    private async Task PlayMediaAsync(MediaItem? item, PlaybackContext? context = null)
     {
         if (item is null)
             return;
@@ -686,6 +692,10 @@ public sealed partial class MainViewModel : ObservableObject
             IsPlaybackUnavailable = true;
             return;
         }
+
+        // 只有真正开播才切换上下文；点文件夹浏览不影响当前播放序列
+        if (context.HasValue)
+            playbackContext = context.Value;
 
         foreach (var media in MediaItems)
             media.IsPlaying = ReferenceEquals(media, item);
@@ -716,7 +726,7 @@ public sealed partial class MainViewModel : ObservableObject
             Meta = "本地文件",
             Source = "本地",
             Uri = path
-        });
+        }, PlaybackContext.Local);
     }
 
     /// <summary>地址栏：直链直接播放；网页则列出提取到的视频候选供选择。</summary>
@@ -746,7 +756,7 @@ public sealed partial class MainViewModel : ObservableObject
             if (direct.Count == 1 && results.Count == 1)
             {
                 // 单一结果（直链，或页面只提取到一个视频）：直接播放
-                PlayUrlCandidate(direct[0]);
+                await PlayUrlCandidateAsync(direct[0]);
                 return;
             }
 
@@ -772,7 +782,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void PlayUrlCandidate(UrlMediaResult? result)
+    private async Task PlayUrlCandidateAsync(UrlMediaResult? result)
     {
         if (result is null || !result.IsDirect)
             return;
@@ -781,16 +791,7 @@ public sealed partial class MainViewModel : ObservableObject
         UrlCandidates.Clear();
         OnPropertyChanged(nameof(HasUrlCandidates));
         // 地址栏播放不影响投屏：接收端继续播放当前内容
-        playbackService.Play(item);
-        foreach (var media in MediaItems)
-            media.IsPlaying = false;
-        SelectedMedia = item;
-        PlayingName = item.Name;
-        PlayingMeta = $"{item.Source} · {item.Meta}";
-        IsPlaybackUnavailable = false;
-        SubtitleText = string.Empty;
-        PlaybackRate = 1f;
-        SetScene(AppScene.Playing);
+        await PlayMediaAsync(item, PlaybackContext.Url);
         StatusText = $"正在播放网络媒体：{item.Name}";
     }
 
@@ -798,16 +799,32 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void Next() => PlayAdjacent(1);
 
-    /// <summary>播放模式的作用序列：播放列表非空时用播放列表，否则退回当前设备共享列表。</summary>
-    private IReadOnlyList<MediaItem> ActivePlaySource =>
-        PlaylistItems.Count > 0 ? PlaylistItems : MediaItems;
+    /// <summary>本次播放所属序列，与磁盘存档、右栏面板是否装载无关。</summary>
+    private IReadOnlyList<MediaItem> CurrentPlaySequence => playbackContext switch
+    {
+        PlaybackContext.Share => MediaItems,
+        PlaybackContext.Playlist => PlaylistItems,
+        PlaybackContext.Local or PlaybackContext.Url =>
+            SelectedMedia is { IsPlayable: true } ? [SelectedMedia] : [],
+        _ => []
+    };
 
-    /// <summary>从作用序列里取可播放项，按当前模式决定下一条/上一条。</summary>
+    private bool IsSingleItemContext => playbackContext is PlaybackContext.Local or PlaybackContext.Url;
+
+    /// <summary>从当前上下文的序列里取可播放项，按当前模式决定下一条/上一条。</summary>
     private void PlayAdjacent(int direction)
     {
-        var playable = ActivePlaySource.Where(item => item.IsPlayable).ToList();
+        var playable = CurrentPlaySequence.Where(item => item.IsPlayable).ToList();
         if (playable.Count == 0)
+        {
+            StatusText = "当前播放源没有可切换的内容";
             return;
+        }
+        if (IsSingleItemContext)
+        {
+            StatusText = "当前为单文件播放，没有上一条/下一条";
+            return;
+        }
 
         if (PlayMode == PlayMode.Shuffle)
         {
@@ -827,7 +844,8 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        PlayMediaCommand.Execute(playable[(target + playable.Count) % playable.Count]);
+        // 内部切集直接调用，保持当前播放上下文，不按来源重新判定
+        _ = PlayMediaAsync(playable[(target + playable.Count) % playable.Count]);
     }
 
     /// <summary>随机抽一条，尽量避开当前播放项。</summary>
@@ -837,22 +855,37 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         if (playable.Count == 1)
         {
-            PlayMediaCommand.Execute(playable[0]);
+            _ = PlayMediaAsync(playable[0]);
             return;
         }
         var current = SelectedMedia is null ? -1 : playable.IndexOf(SelectedMedia);
         var target = shuffleRandom.Next(playable.Count - 1);
         if (target >= current)
             target++; // 跳过当前项
-        PlayMediaCommand.Execute(playable[target]);
+        _ = PlayMediaAsync(playable[target]);
     }
 
     /// <summary>媒体自然播完：按模式切集/重播/停住。</summary>
     private void HandlePlaybackEnded()
     {
-        var playable = ActivePlaySource.Where(item => item.IsPlayable).ToList();
+        var playable = CurrentPlaySequence.Where(item => item.IsPlayable).ToList();
         if (playable.Count == 0)
             return;
+
+        // 本地文件 / 地址栏单条：播完停住（单曲循环仍重播当前），不跳到播放列表或共享列表
+        if (IsSingleItemContext)
+        {
+            if (PlayMode == PlayMode.SingleLoop && SelectedMedia is not null)
+            {
+                playbackService.Play(SelectedMedia);
+                StatusText = $"单曲循环：重播 {SelectedMedia.Name}";
+            }
+            else
+            {
+                StatusText = "播放完毕";
+            }
+            return;
+        }
 
         if (PlayMode == PlayMode.SingleLoop && SelectedMedia is not null)
         {
@@ -873,12 +906,12 @@ public sealed partial class MainViewModel : ObservableObject
         if (next >= playable.Count)
         {
             if (PlayMode == PlayMode.ListLoop)
-                PlayMediaCommand.Execute(playable[0]);
+                _ = PlayMediaAsync(playable[0]);
             else
                 StatusText = "顺序播放：已到列表末尾";
             return;
         }
-        PlayMediaCommand.Execute(playable[next]);
+        _ = PlayMediaAsync(playable[next]);
     }
 
     private void CyclePlayMode()
@@ -933,7 +966,7 @@ public sealed partial class MainViewModel : ObservableObject
             PlaylistItems.Add(item);
         StatusText = items.Count == 0
             ? "没有已保存的播放列表"
-            : $"已加载播放列表（{PlaylistItems.Count} 项）";
+            : $"已加载播放列表（{PlaylistItems.Count} 项，仅填入队列，不改变当前播放）";
     }
 
     private void ToggleFullscreen()
