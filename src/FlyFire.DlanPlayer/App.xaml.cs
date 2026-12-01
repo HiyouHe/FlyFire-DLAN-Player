@@ -44,6 +44,7 @@ public partial class App : Application
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
         collection.AddSingleton<IPlaylistService, PlaylistService>();
         collection.AddSingleton<ILocalizationService, LocalizationService>();
+        collection.AddSingleton<IHtmlPageService, HtmlPageService>();
         collection.AddSingleton<ThemeColorService>();
         collection.AddSingleton<MainViewModel>();
 
@@ -64,12 +65,19 @@ public partial class App : Application
         };
         main.HelpRequested += () =>
         {
-            var help = new HelpWindow();
+            var help = new HelpWindow(
+                services.GetRequiredService<IHtmlPageService>(),
+                services.GetRequiredService<ILocalizationService>());
             help.Owner = MainWindow;
             help.Show();
         };
 
-        MainWindow = new MainWindow { DataContext = main };
+        MainWindow = new MainWindow(
+            services.GetRequiredService<IHtmlPageService>(),
+            services.GetRequiredService<ILocalizationService>())
+        {
+            DataContext = main
+        };
         MainWindow.Show();
         MainWindow.Activate();
 

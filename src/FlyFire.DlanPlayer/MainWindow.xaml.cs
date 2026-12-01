@@ -13,12 +13,15 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using FlyFire.DlanPlayer.Models;
+using FlyFire.DlanPlayer.Services;
 using FlyFire.DlanPlayer.ViewModels;
 
 namespace FlyFire.DlanPlayer;
 
 public partial class MainWindow : Window
 {
+    private readonly IHtmlPageService htmlPageService;
+    private readonly ILocalizationService localizationService;
     private MainViewModel? viewModel;
     private bool seeking;
     private DispatcherTimer? seekRestoreTimer;
@@ -114,9 +117,14 @@ public partial class MainWindow : Window
         public Point MaxTrackSize;
     }
 
-    public MainWindow()
+    public MainWindow(IHtmlPageService htmlPageService, ILocalizationService localizationService)
     {
+        this.htmlPageService = htmlPageService;
+        this.localizationService = localizationService;
         InitializeComponent();
+
+        // 欢迎页文案随语言切换即时重建；由本地化事件统一驱动，避免各处手工刷新
+        localizationService.LanguageChanged += RefreshWelcomePage;
 
         // Slider 的 IsMoveToPointEnabled 类处理器会把 PreviewMouseDown 标记为 Handled，
         // 普通实例处理器收不到，导致 seeking 未置位、Seek 不执行、滑块被进度回调拉回。
@@ -288,11 +296,19 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
-        var welcomePath = Path.Combine(AppContext.BaseDirectory, "Welcome.htm");
-        if (File.Exists(welcomePath))
-            WelcomeBrowser.Navigate(new Uri(welcomePath));
-
+        RefreshWelcomePage();
         viewModel?.InitializeCommand.Execute(null);
+    }
+
+    /// <summary>欢迎页按当前语言重新生成 HTML（版本号读程序集，不再依赖静态 Welcome.htm）。</summary>
+    private void RefreshWelcomePage()
+    {
+        var dispatcher = Dispatcher;
+        if (dispatcher.CheckAccess())
+            WelcomeBrowser.NavigateToString(htmlPageService.BuildWelcomeHtml());
+        else
+            dispatcher.BeginInvoke(new Action(() =>
+                WelcomeBrowser.NavigateToString(htmlPageService.BuildWelcomeHtml())));
     }
 
     private void MainWindow_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)

@@ -38,6 +38,10 @@ public sealed partial class MainViewModel : ObservableObject
     private bool previousMuteBeforeCast;
     private int castFailureCount;
     private CancellationTokenSource? castDiagCts;
+    // 记录本次投屏的来源形态，供语言切换时重算投屏状态文案（状态字段本身只存字符串，不会自动重算）
+    private bool lastCastSlice;
+    private long lastCastStartSeconds;
+    private bool lastCastShared;
 
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
@@ -620,9 +624,26 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(TitleContext));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(CastStatusText));
+        // CastButtonText 是只读计算属性，语言切换不会自动发通知，必须显式刷新
+        OnPropertyChanged(nameof(CastButtonText));
+        RefreshCastStatusText();
+        foreach (var device in Devices)
+            device.RefreshLocalization();
         if (!IsSubtitleOn) SubtitleStatus = L("SubtitleOffShort");
         RefreshDecodeInfo();
         UpdateDeviceStatusText();
+    }
+
+    /// <summary>投屏中切语言时，用记录的设备/起点/分享状态重算投屏状态栏（字段只存字符串，不会自动重算）。</summary>
+    private void RefreshCastStatusText()
+    {
+        if (!IsCasting || castingDevice is null)
+            return;
+        var prefix = lastCastSlice
+            ? L("CastFromSlice", lastCastStartSeconds, castingDevice.Name)
+            : L("CastToDevice", castingDevice.Name);
+        CastStatusText = prefix + L("CastNote") + (lastCastShared ? L("LocalFileShared") : string.Empty);
+        StatusText = CastStatusText;
     }
 
     partial void OnSelectedThemeColorIndexChanged(int value) => themeColorService.Apply(value);
@@ -1422,6 +1443,11 @@ public sealed partial class MainViewModel : ObservableObject
             IsCasting = true;
             castFailureCount = 0;
             StartCastDiagnostic();
+
+            // 记录形态供语言切换重算
+            lastCastSlice = slicePath is not null;
+            lastCastStartSeconds = startSeconds;
+            lastCastShared = sharedUrl is not null;
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
             var prefix = slicePath is not null

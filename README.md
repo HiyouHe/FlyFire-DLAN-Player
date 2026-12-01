@@ -107,7 +107,7 @@ bash build/publish.sh 0.0.2
 bash build/publish.sh 0.0.1 --force
 ```
 
-产物包含应用运行文件 `FlyFireDlanPlayer.exe`、`Welcome.htm`、Logo 资源与 GPLv3 许可证声明；欢迎页版本号会同步为本次发布版本。
+产物包含应用运行文件 `FlyFireDLANPlayer.exe`、`Welcome.htm`、Logo 资源与 GPLv3 许可证声明；欢迎页版本号会同步为本次发布版本。
 
 ## 第三方组件
 

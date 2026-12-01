@@ -1,9 +1,11 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using FlyFire.DlanPlayer.Services;
 
 namespace FlyFire.DlanPlayer.Models;
 
 public partial class DlanDevice : ObservableObject
 {
+    private ILocalizationService? localizer;
     [ObservableProperty] private string name = "未命名设备";
     [ObservableProperty] private string ipAddress = string.Empty;
     [ObservableProperty] private string location = string.Empty;
@@ -26,10 +28,19 @@ public partial class DlanDevice : ObservableObject
 
     /// <summary>设备能力提示：置灰设备仍可投屏时给出说明，便于用户通过投屏菜单使用。</summary>
     public string ServiceHint => CanBrowseShares
-        ? "可浏览共享"
+        ? localizer?.Get("HintCanBrowse") ?? "可浏览共享"
         : CanCast
-            ? "投屏接收端 · 无共享服务"
-            : "未发现可用服务";
+            ? localizer?.Get("HintCastOnly") ?? "投屏接收端 · 无共享服务"
+            : localizer?.Get("HintNoService") ?? "未发现可用服务";
+
+    /// <summary>由发现服务在创建设备时挂接本地化；语言切换后由 VM 调用 RefreshLocalization。</summary>
+    public void AttachLocalizer(ILocalizationService service)
+    {
+        localizer = service;
+        OnPropertyChanged(nameof(ServiceHint));
+    }
+
+    public void RefreshLocalization() => OnPropertyChanged(nameof(ServiceHint));
 
     public override string ToString() => Name;
 }

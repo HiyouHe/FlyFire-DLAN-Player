@@ -22,10 +22,12 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
     private static readonly TimeSpan DefaultSearchWindow = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ResendInterval = TimeSpan.FromSeconds(3);
     private readonly ISettingsService settings;
+    private readonly ILocalizationService localization;
 
-    public DlanDiscoveryService(ISettingsService settings)
+    public DlanDiscoveryService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
+        this.localization = localization;
     }
     private static readonly string[] SearchTargets =
     [
@@ -188,7 +190,7 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         return addresses;
     }
 
-    private static async Task<DlanDevice?> TryCreateDeviceAsync(
+    private async Task<DlanDevice?> TryCreateDeviceAsync(
         HttpClient http, string location, string usnHeader, string host, CancellationToken cancellationToken)
     {
         XDocument? doc = null;
@@ -239,7 +241,7 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         var name = friendlyName
             ?? (string.IsNullOrWhiteSpace(usnHeader) ? host : usnHeader.Split("::", 2)[0]);
 
-        return new DlanDevice
+        var device = new DlanDevice
         {
             Name = name,
             IpAddress = host,
@@ -258,6 +260,8 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
             IsOnline = true,
             ShareCount = 0
         };
+        device.AttachLocalizer(localization);
+        return device;
     }
 
     private static string ResolveUrl(Uri baseUri, string value)
