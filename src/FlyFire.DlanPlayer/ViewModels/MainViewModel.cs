@@ -24,12 +24,14 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
-    // 投屏状态：起点对齐一次，之后仅同步播放/暂停与用户拖动，不做周期性 Seek
+    // 投屏状态：起点对齐 + 低频偏差纠偏（读接收端真实进度，偏差大才补一次 Seek）
     private CancellationTokenSource? castFollowCts;
     private DlanDevice? castingDevice;
     private string? castingSharedUrl;
     private bool previousMuteBeforeCast;
     private int castFailureCount;
+    private DateTime lastCastCorrectAt = DateTime.MinValue;
+    private int castPositionReadFailures;
 
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
@@ -217,6 +219,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
     partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
+    partial void OnIsCastingChanged(bool value) => OnPropertyChanged(nameof(CastButtonText));
 
     public string VersionText => AppVersion.Display;
     public IPlaybackService PlaybackService => playbackService;
@@ -230,6 +233,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>投屏时本地静音开关文案：当前静音则点一下恢复声音。</summary>
     public string LocalSoundButtonText => IsLocalMuted ? "本地声音" : "本地静音";
+
+    /// <summary>投屏按钮文字：投屏中显示「停止投屏」，否则「投屏」。</summary>
+    public string CastButtonText => IsCasting ? "停止投屏" : "投屏";
 
     private static string FormatTime(long seconds)
     {
@@ -771,6 +777,8 @@ public sealed partial class MainViewModel : ObservableObject
             IsLocalMuted = true;
             IsCasting = true;
             castFailureCount = 0;
+            castPositionReadFailures = 0;
+            lastCastCorrectAt = DateTime.UtcNow;
             StartCastFollow();
 
             CastStatusText = $"已投屏到 {device.Name}（投屏中，本地已静音；播放/暂停/拖动会同步）" +
@@ -818,10 +826,15 @@ public sealed partial class MainViewModel : ObservableObject
         _ = Task.Run(() => CastFollowLoopAsync(castFollowCts.Token));
     }
 
+    // 纠偏参数：每 2 秒读一次接收端进度；偏差 > 4 秒才补一次 Seek；两次纠偏至少间隔 8 秒
+    private const int CastCheckIntervalMs = 2000;
+    private const int CastDriftThresholdSeconds = 4;
+    private static readonly TimeSpan CastCorrectCooldown = TimeSpan.FromSeconds(8);
+
     /// <summary>
-    /// 指令同步策略：起点对齐一次后，接收端自行播放，不再周期性 Seek。
-    /// 播放/暂停与拖动跳转由用户操作即时推送（见 PlayPauseCommand / Seek）。
-    /// 本循环仅做兜底：本地媒体被清空（停止/换片）时自动结束投屏。
+    /// 方案 B 低频纠偏：本地保持播放（静音）作为时钟源，周期性读取接收端真实进度 REL_TIME，
+    /// 只有偏差超过阈值且过了冷却期才补一次 Seek。小偏差不动，避免 0.0.15 那种每 2 秒强制定位导致的缓冲卡顿。
+    /// 播放/暂停与用户拖动仍即时推送（见 PlayPauseCommand / Seek）。
     /// </summary>
     private async Task CastFollowLoopAsync(CancellationToken token)
     {
@@ -829,7 +842,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             try
             {
-                await Task.Delay(1000, token);
+                await Task.Delay(CastCheckIntervalMs, token);
                 var device = castingDevice;
                 if (device is null || !IsCasting)
                     break;
@@ -839,6 +852,31 @@ public sealed partial class MainViewModel : ObservableObject
                     RunOnUi(() => StopCast("本地播放已停止，投屏结束"));
                     break;
                 }
+
+                // 本地暂停时不纠偏（暂停指令已即时推送，接收端停在同一点）
+                if (!playbackService.IsPlaying)
+                    continue;
+
+                var localSeconds = Math.Max(0, playbackService.Time);
+                var remote = await castService.GetPositionSecondsAsync(device, token);
+                if (remote is null)
+                {
+                    // 设备不支持 GetPositionInfo：计数后降级为「不纠偏」，仅起点对齐 + 指令同步
+                    castPositionReadFailures++;
+                    if (castPositionReadFailures == 3)
+                        RunOnUi(() => { CastStatusText = "接收端不支持进度读取，仅同步播放/暂停与拖动"; });
+                    continue;
+                }
+                castPositionReadFailures = 0;
+
+                var drift = localSeconds - remote.Value;
+                if (Math.Abs(drift) > CastDriftThresholdSeconds &&
+                    DateTime.UtcNow - lastCastCorrectAt >= CastCorrectCooldown)
+                {
+                    await castService.SeekAsync(device, localSeconds, token);
+                    lastCastCorrectAt = DateTime.UtcNow;
+                    RunOnUi(() => { CastStatusText = $"已校正投屏进度（偏差 {Math.Abs(drift)} 秒）"; });
+                }
             }
             catch (OperationCanceledException)
             {
@@ -846,8 +884,12 @@ public sealed partial class MainViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                RunOnUi(() => StopCast($"投屏状态检查失败：{ex.Message}"));
-                break;
+                castFailureCount++;
+                if (castFailureCount >= 3)
+                {
+                    RunOnUi(() => StopCast($"投屏纠偏失败：{ex.Message}"));
+                    break;
+                }
             }
         }
     }

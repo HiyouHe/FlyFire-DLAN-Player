@@ -102,6 +102,24 @@
         </Style.Triggers>
     </Style>
 
+    <!-- 投屏按钮：固定宽度 104px，投屏中由 DataTrigger 切成橙色实心。
+         DataContext 为 MainViewModel，绑定 IsCasting；文字由 CastButtonText 提供。 -->
+    <Style x:Key="CastButton" TargetType="Button" BasedOn="{StaticResource ChipButton}">
+        <Setter Property="Width" Value="104"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsCasting}" Value="True">
+                <Setter Property="Background" Value="#FF6B35"/>
+                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="Foreground" Value="#1A1A1A"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+            </DataTrigger>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="BorderBrush" Value="#FF6B35"/>
+                <Setter Property="Foreground" Value="White"/>
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style x:Key="ControlButton" TargetType="Button">
         <Setter Property="OverridesDefaultStyle" Value="True"/>
         <Setter Property="Template" Value="{StaticResource FlatButtonTemplate}"/>

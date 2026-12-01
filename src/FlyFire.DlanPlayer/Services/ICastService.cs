@@ -20,4 +20,7 @@ public interface ICastService
 
     /// <summary>停止渲染端播放。</summary>
     Task StopAsync(DlanDevice device, CancellationToken cancellationToken = default);
+
+    /// <summary>读取渲染端当前播放位置（秒）；设备不支持或解析失败时返回 null。</summary>
+    Task<long?> GetPositionSecondsAsync(DlanDevice device, CancellationToken cancellationToken = default);
 }

@@ -51,9 +51,18 @@ public sealed class CastService : ICastService
             ("Speed", "1")
         ], cancellationToken);
 
-        // 起点对齐：部分渲染器要求先 Play 再 Seek 才接受 REL_TIME
+        // 起点对齐：部分渲染器在刚 Play 的瞬间会丢弃 Seek（还在缓冲），
+        // 故先等接收端进入可定位状态，再发 Seek；若读回发现没对上，补一次。
         if (startSeconds > 0)
+        {
+            await Task.Delay(600, cancellationToken);
             await SeekAsync(device, startSeconds, cancellationToken);
+
+            await Task.Delay(400, cancellationToken);
+            var actual = await GetPositionSecondsAsync(device, cancellationToken);
+            if (actual is not null && Math.Abs(actual.Value - startSeconds) > 3)
+                await SeekAsync(device, startSeconds, cancellationToken);
+        }
     }
 
     public Task SeekAsync(DlanDevice device, long seconds, CancellationToken cancellationToken = default)
@@ -78,6 +87,49 @@ public sealed class CastService : ICastService
     public Task StopAsync(DlanDevice device, CancellationToken cancellationToken = default) =>
         SendAsync(device.AvTransportControlUrl, GetServiceType(device), "Stop",
         [("InstanceID", "0")], cancellationToken);
+
+    /// <summary>
+    /// 读取渲染端 REL_TIME（当前播放位置）。不同设备返回格式不一（HH:MM:SS / H:MM:SS / 秒数），
+    /// 解析失败返回 null，由调用方决定降级策略。
+    /// </summary>
+    public async Task<long?> GetPositionSecondsAsync(
+        DlanDevice device, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var body = await SendAsync(device.AvTransportControlUrl, GetServiceType(device),
+                "GetPositionInfo", [("InstanceID", "0")], cancellationToken);
+            var relTime = ExtractTag(body, "RelTime");
+            return string.IsNullOrWhiteSpace(relTime) ? null : ParseClockToSeconds(relTime);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ExtractTag(string xml, string localName)
+    {
+        var doc = XDocument.Parse(xml);
+        return doc.Descendants()
+            .FirstOrDefault(e => e.Name.LocalName == localName)?.Value;
+    }
+
+    private static long? ParseClockToSeconds(string text)
+    {
+        var value = text.Trim();
+        // 纯秒数
+        if (long.TryParse(value, out var seconds))
+            return seconds;
+        // H:MM:SS 或 HH:MM:SS
+        var parts = value.Split(':');
+        if (parts.Length == 3 &&
+            int.TryParse(parts[0], out var h) &&
+            int.TryParse(parts[1], out var m) &&
+            double.TryParse(parts[2], out var s))
+            return (long)Math.Round(h * 3600 + m * 60 + s);
+        return null;
+    }
 
     private static string GetServiceType(DlanDevice device) =>
         string.IsNullOrWhiteSpace(device.AvTransportServiceType)
@@ -151,7 +203,7 @@ public sealed class CastService : ICastService
         };
     }
 
-    private async Task SendAsync(
+    private async Task<string> SendAsync(
         string controlUrl, string serviceType, string action,
         IEnumerable<(string Name, string Value)> arguments,
         CancellationToken cancellationToken)
@@ -176,6 +228,7 @@ public sealed class CastService : ICastService
         if (body.Contains("<s:Fault", StringComparison.OrdinalIgnoreCase) ||
             body.Contains("SOAP-ENV:Fault", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"投屏 {action} 被设备拒绝：{ExtractFault(body)}");
+        return body;
     }
 
     private static string ExtractFault(string body)

@@ -449,14 +449,15 @@ public partial class MainWindow : Window
         if (sender is not Button btn || viewModel is null)
             return;
 
-        // 先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
-        CastMenu.Items.Clear();
+        // 投屏中：按钮本身就是「停止投屏」，点击直接结束并恢复本地声音，不再弹菜单
         if (viewModel.IsCasting)
         {
-            var stopItem = new MenuItem { Header = "停止投屏（恢复本地声音）" };
-            stopItem.Click += (_, _) => viewModel.StopCastCommand.Execute(null);
-            CastMenu.Items.Add(stopItem);
+            viewModel.StopCastCommand.Execute(null);
+            return;
         }
+
+        // 未投屏：先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
+        CastMenu.Items.Clear();
         CastMenu.Items.Add(new MenuItem
         {
             Header = "正在发现可投屏设备…",

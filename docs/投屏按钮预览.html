@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>飞火 DLAN 播放器 · 投屏按钮两态预览</title>
+<style>
+  :root{
+    --bg:#0A0A0A;
+    --bar:#1A1A1A;
+    --panel:#262626;
+    --chip:#2A2A2A;
+    --border:#3C3C3C;
+    --text:#E8E8E8;
+    --text2:#9A9A9A;
+    --accent:#FF6B35;
+    --danger:#E5484D;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font-family:"Microsoft YaHei","Segoe UI",sans-serif;
+    font-size:13px;padding:32px 28px 72px;
+  }
+  h1{font-size:18px;font-weight:500;margin:0 0 6px;}
+  h2{font-size:14px;font-weight:500;margin:34px 0 12px;}
+  .lead{color:var(--text2);line-height:1.75;margin:0 0 24px;max-width:820px;}
+
+  .stage{background:var(--panel);border:1px solid var(--border);border-radius:8px;
+         padding:18px 20px;max-width:1080px;margin-bottom:10px;}
+  .stage-label{color:var(--text2);font-size:12px;margin-bottom:14px;}
+  .stage-label b{color:var(--accent);font-weight:500;}
+
+  .bar{background:var(--bar);border-top:1px solid var(--border);border-radius:6px;
+       height:56px;display:flex;align-items:center;gap:8px;padding:0 14px;}
+
+  .chip{height:30px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+        background:var(--chip);border:1px solid var(--border);border-radius:5px;
+        color:var(--text);font-size:13px;white-space:nowrap;}
+  .chip.ghost{background:transparent;border-color:transparent;color:var(--text2);}
+  .chip.accent{background:var(--accent);border-color:var(--accent);color:#1A1A1A;font-weight:600;}
+
+  /* 关键：投屏按钮固定宽度，两态完全一致，切换时右侧按钮不位移 */
+  .cast-btn{
+    width:104px;               /* 固定宽度：容纳“停止投屏”四字 + 图标 */
+    height:30px;
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    border-radius:5px;font-size:13px;cursor:pointer;white-space:nowrap;
+    transition:background .15s,border-color .15s,color .15s;
+  }
+  .cast-btn.idle{background:var(--chip);border:1px solid var(--border);color:var(--text);}
+  .cast-btn.idle:hover{border-color:var(--accent);color:var(--accent);}
+  .cast-btn.active{background:var(--accent);border:1px solid var(--accent);color:#1A1A1A;font-weight:600;}
+  .cast-btn.active:hover{background:#FF8257;}
+  .cast-btn.active.red{background:var(--danger);border-color:var(--danger);color:#fff;}
+  .cast-btn.active.red:hover{background:#F06266;}
+
+  .cast-btn svg{width:14px;height:14px;flex:none;}
+
+  .ruler{display:inline-flex;flex-direction:column;align-items:center;margin-left:10px;color:var(--text2);font-size:11px;}
+  .ruler .line{width:104px;height:1px;background:var(--accent);}
+  .ruler .tick{width:1px;height:7px;background:var(--accent);}
+
+  .demo-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+  .toggle{height:30px;padding:0 16px;background:#333;border:1px solid var(--border);border-radius:5px;
+          color:var(--text);cursor:pointer;font-size:13px;}
+  .toggle:hover{border-color:var(--accent);}
+  .hint{color:var(--text2);font-size:12px;line-height:1.7;margin-top:14px;}
+  .hint code{background:#111;border:1px solid var(--border);border-radius:3px;padding:1px 5px;color:var(--accent);}
+
+  table{border-collapse:collapse;width:100%;max-width:1080px;font-size:13px;}
+  th,td{border:1px solid var(--border);padding:9px 11px;text-align:left;vertical-align:top;}
+  th{background:var(--panel);color:var(--text);font-weight:500;}
+  td{color:var(--text2);}
+  td b{color:var(--text);font-weight:500;}
+  .note{color:var(--text2);font-size:12px;line-height:1.7;margin-top:8px;max-width:820px;}
+</style>
+</head>
+<body>
+
+<h1>投屏按钮两态 · 固定宽度预览</h1>
+<p class="lead">投屏后按钮文字由「投屏」自动变为「停止投屏」，点击即停止（不再把停止藏在菜单里）。按钮设为固定宽度 <b style="color:var(--accent)">104px</b>，两态宽度一致，文字切换时右侧按钮不会左右跳动。以下为控制条右侧片段的效果。</p>
+
+<h2>状态一：未投屏</h2>
+<div class="stage">
+  <div class="stage-label">按钮显示「投屏」，点击后做约 3 秒快速发现并弹出设备列表</div>
+  <div class="bar">
+    <span class="chip">音频输出</span>
+    <span class="chip">倍速</span>
+    <span class="chip accent">AI字幕</span>
+    <button class="cast-btn idle">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+      </svg>
+      投屏
+    </button>
+    <span class="chip ghost">队列</span>
+    <span class="chip accent">全屏</span>
+    <span class="ruler"><span class="tick"></span><span class="line"></span><span class="tick"></span>固定 104px</span>
+  </div>
+</div>
+
+<h2>状态二：投屏中</h2>
+<div class="stage">
+  <div class="stage-label">按钮自动变为 <b>「停止投屏」</b>，点击即停止并恢复本地声音；下方两个配色方案任选其一</div>
+  <div class="bar" style="margin-bottom:10px;">
+    <span class="chip">音频输出</span>
+    <span class="chip">倍速</span>
+    <span class="chip accent">AI字幕</span>
+    <button class="cast-btn active">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+      停止投屏
+    </button>
+    <span class="chip accent">本地声音</span>
+    <span class="chip ghost">队列</span>
+    <span class="chip accent">全屏</span>
+    <span class="ruler"><span class="tick"></span><span class="line"></span><span class="tick"></span>宽度不变</span>
+  </div>
+  <div class="bar">
+    <span class="chip">音频输出</span>
+    <span class="chip">倍速</span>
+    <span class="chip accent">AI字幕</span>
+    <button class="cast-btn active red">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>
+      停止投屏
+    </button>
+    <span class="chip accent">本地声音</span>
+    <span class="chip ghost">队列</span>
+    <span class="chip accent">全屏</span>
+    <span class="ruler"><span class="tick"></span><span class="line"></span><span class="tick"></span>备选红</span>
+  </div>
+  <div class="hint">方案 A：主题橙实心（与 AI字幕 / 全屏 同色系，推荐）　·　方案 B：警示红实心（更强调“停止”语义）</div>
+</div>
+
+<h2>交互演示：点按钮切换状态，观察宽度不动</h2>
+<div class="stage">
+  <div class="stage-label">点下方按钮切换投屏状态，投屏按钮文字变化但宽度恒定，右侧控件不会跳动</div>
+  <div class="demo-bar">
+    <button class="cast-btn idle" id="demoCast" onclick="toggleCast()">
+      <svg id="demoIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>
+      </svg>
+      <span id="demoText">投屏</span>
+    </button>
+    <button class="toggle" onclick="toggleCast()">模拟投屏状态切换</button>
+    <span class="ruler"><span class="tick"></span><span class="line"></span><span class="tick"></span>始终 104px</span>
+  </div>
+  <div class="hint" id="demoHint">当前：未投屏。点按钮会弹出设备发现菜单（实际逻辑）。</div>
+</div>
+
+<script>
+  var casting = false;
+  var btn = document.getElementById('demoCast');
+  var text = document.getElementById('demoText');
+  var icon = document.getElementById('demoIcon');
+  var hint = document.getElementById('demoHint');
+  function toggleCast(){
+    casting = !casting;
+    if(casting){
+      btn.className = 'cast-btn active';
+      text.textContent = '停止投屏';
+      icon.setAttribute('fill','currentColor');
+      icon.setAttribute('stroke','none');
+      icon.innerHTML = '<rect x="6" y="6" width="12" height="12" rx="1.5"/>';
+      hint.textContent = '当前：投屏中。点按钮立即停止投屏并恢复本地声音（不再弹菜单）。';
+    }else{
+      btn.className = 'cast-btn idle';
+      text.textContent = '投屏';
+      icon.setAttribute('fill','none');
+      icon.setAttribute('stroke','currentColor');
+      icon.innerHTML = '<path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/>';
+      hint.textContent = '当前：未投屏。点按钮会弹出设备发现菜单（实际逻辑）。';
+    }
+  }
+</script>
+
+<h2>落地改动点（确认后编码）</h2>
+<table>
+  <tr><th>项</th><th>改动</th></tr>
+  <tr><td><b>按钮文字</b></td><td>新增 <code>CastButtonText</code>：未投屏「投屏」/ 投屏中「停止投屏」，绑定到按钮 Content，随 <code>IsCasting</code> 变化。</td></tr>
+  <tr><td><b>固定宽度</b></td><td>给投屏按钮设 <code>Width="104"</code>，两态一致；图标 + 文字水平居中，切换不位移。</td></tr>
+  <tr><td><b>点击行为</b></td><td>投屏中点击 = 直接 <code>StopCastCommand</code>；未投屏点击 = 快速发现并弹设备菜单。菜单里移除「停止投屏」项。</td></tr>
+  <tr><td><b>投屏中样式</b></td><td>新增暗色强调按钮样式（橙实心 / 备选红实心），投屏中套用，未投屏沿用 ChipButton。</td></tr>
+</table>
+<p class="note">前两点（起点对齐、接收端画面晚于本机）属于投屏逻辑，方案见对话说明；本预览只覆盖第 3 点的按钮外观与交互。本轮未改正式代码。</p>
+
+</body>
+</html>
