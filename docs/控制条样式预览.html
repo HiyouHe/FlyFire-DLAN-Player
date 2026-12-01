@@ -37,7 +37,10 @@
   .bar{background:var(--bar);border-top:1px solid var(--border);border-radius:6px;
        height:56px;display:flex;align-items:center;gap:12px;padding:0 14px;}
 
-  .ctrls{display:flex;align-items:center;gap:4px;flex:none;}
+  .ctrls{display:flex;align-items:center;gap:0;flex:none;}
+  .ctrls.g3{gap:3px;}
+  .ctrls.g6{gap:6px;}
+  .ctrls.g10{gap:10px;}
   .btn{width:38px;height:34px;display:flex;align-items:center;justify-content:center;
        background:transparent;border:1px solid var(--accent);border-radius:5px;cursor:pointer;
        color:var(--accent);padding:0;}
@@ -57,7 +60,19 @@
   .vol .vtrack{width:64px;height:4px;background:#444;border-radius:3px;position:relative;}
   .vol .vfill{position:absolute;left:0;top:0;height:100%;width:70%;background:var(--accent);border-radius:3px;}
   .vol .vthumb{position:absolute;left:70%;top:50%;transform:translate(-50%,-50%);
-               width:11px;height:11px;background:var(--text);border-radius:2px;}
+               width:11px;height:11px;background:var(--accent);border-radius:2px;}
+  .vthumb.accent,.track .thumb.accent{background:var(--accent);}
+  .track .fill.accent,.vol .vfill.accent{background:var(--accent);}
+
+  .demo-row{display:flex;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid #2E2E2E;}
+  .demo-row:last-child{border-bottom:none;}
+  .demo-cap{width:150px;flex:none;color:var(--text2);font-size:12px;}
+  .demo-cap b{color:var(--text);font-weight:500;}
+  .demo-meta{color:var(--text2);font-size:12px;margin-left:12px;}
+  .demo-track{flex:1;height:4px;background:#444;border-radius:3px;position:relative;min-width:160px;}
+  .demo-track .fill{height:100%;width:35%;background:#888;border-radius:3px;}
+  .demo-track .thumb{position:absolute;left:35%;top:50%;transform:translate(-50%,-50%);
+                     width:12px;height:12px;background:var(--text);border-radius:2px;}
 
   .chip{background:#222;border:1px solid var(--border);color:var(--text);
         border-radius:5px;height:28px;padding:0 10px;font-size:12px;cursor:pointer;}
@@ -79,7 +94,31 @@
 <body>
 
 <h1>控制条样式预览 <span class="tag">仅预览 · 未改正式代码</span></h1>
-<p class="lead">两处调整：① 停止按钮改为与主题色一致的带边框按钮，图案与其他控制按钮统一为矢量图标；② 播放条在无内容时滑块靠左。以下为效果预览。</p>
+<p class="lead">本次调整：① 四个控制按钮间距 6px；② 播放条与音量条的左侧填充和 Thumb 统一为主题橙 #FF6B35；③ 无内容时填充为 0、滑块靠最左。下方「改前/改后对照」里保留旧配色仅供比较。</p>
+
+<h2>本次定稿效果 <span class="tag">按钮 6px · 滑块左侧橙色</span></h2>
+<div class="stage">
+  <div class="stage-label">播放中状态示意：四按钮间距 6px；播放条与音量条左侧填充 + Thumb 均为主题橙</div>
+  <div class="bar">
+    <div class="ctrls g6">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="暂停"><svg viewBox="0 0 16 16"><path d="M3 2h3v12H3zM10 2h3v12h-3z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+    <span class="time">02:15</span>
+    <div class="track"><div class="fill accent" style="width:35%"></div><div class="thumb accent" style="left:35%"></div></div>
+    <span class="time dim">06:40</span>
+    <div class="vol"><span>音量</span><div class="vtrack"><div class="vfill accent" style="width:70%"></div><div class="vthumb accent" style="left:70%"></div></div></div>
+    <button class="chip">音频输出</button>
+    <button class="chip">倍速</button>
+    <button class="chip on">AI 字幕</button>
+    <button class="chip">投屏</button>
+    <button class="chip">队列</button>
+    <button class="chip">全屏</button>
+  </div>
+  <div class="note">无内容时填充宽度为 0、滑块停在<strong>最左端</strong>（仍显示 00:00 / 00:00），与 0.0.12 行为一致；这里画成 35% / 70% 只是展示橙色填充效果。</div>
+</div>
 
 <h2>改后整体效果</h2>
 <div class="stage">
@@ -130,6 +169,57 @@
 
 </div>
 <div class="note">四个控制按钮统一为橙色描边 + 橙色图标的带边框按钮，风格一致；进度条无内容时滑块靠左，时间显示 00:00 / 00:00。</div>
+
+<h2>按钮间距方案（本次待确认）</h2>
+<p class="lead">当前正式代码里四个按钮是紧挨着的（Margin 为 0）；上一版预览画了 4px 间距但没有写进代码。下面给三档，按钮本身仍是 38×38 橙色描边，只改按钮之间的净距。</p>
+<div class="stage">
+  <div class="demo-row">
+    <div class="demo-cap"><b>方案 A · 3px</b>（上次提出的轻微间距）</div>
+    <div class="ctrls g3">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="播放"><svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+    <span class="demo-meta">总宽 4×38 + 3×3 = 161px</span>
+  </div>
+  <div class="demo-row">
+    <div class="demo-cap"><b>方案 B · 6px（推荐）</b>呼吸感明显</div>
+    <div class="ctrls g6">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="播放"><svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+    <span class="demo-meta">总宽 4×38 + 3×6 = 170px</span>
+  </div>
+  <div class="demo-row">
+    <div class="demo-cap"><b>方案 C · 10px</b>分组更散</div>
+    <div class="ctrls g10">
+      <button class="btn" title="上一个"><svg viewBox="0 0 16 16"><path d="M3 2h2v12H3zM13 2v12L6 8z"/></svg></button>
+      <button class="btn" title="播放"><svg viewBox="0 0 16 16"><path d="M3 2v12l11-6z"/></svg></button>
+      <button class="btn" title="停止"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></svg></button>
+      <button class="btn" title="下一个"><svg viewBox="0 0 16 16"><path d="M11 2h2v12h-2zM3 2v12l7-6z"/></svg></button>
+    </div>
+    <span class="demo-meta">总宽 4×38 + 3×10 = 182px</span>
+  </div>
+  <div class="note">右侧「音频输出 / 倍速 / AI字幕 / 投屏 / 队列 / 全屏」已是 8px 间距，不随本次改动；只动左侧四个控制按钮。落地时给第 2~4 个按钮加左 Margin（3 / 6 / 10px），首按钮不动，时间文本与进度条位置自然右移几像素。</div>
+</div>
+
+<h2>两个滑块同色方案（上次未做）</h2>
+<div class="stage">
+  <div class="demo-row">
+    <div class="demo-cap">改前 · 灰填充 + 白滑块</div>
+    <div class="demo-track"><div class="fill"></div><div class="thumb"></div></div>
+    <span class="demo-meta">播放条 / 音量条</span>
+  </div>
+  <div class="demo-row">
+    <div class="demo-cap"><b>改后 · 橙色填充 + 橙色滑块</b></div>
+    <div class="demo-track"><div class="fill accent"></div><div class="thumb accent"></div></div>
+    <span class="demo-meta">与四个控制按钮同一主题橙 #FF6B35</span>
+  </div>
+  <div class="note">实现：新增一个共用 Slider 样式，两个滑块（播放进度、音量）都用同一套模板——轨道深灰、已填充段主题橙、Thumb 主题橙小方块；未播放时填充为 0，滑块靠最左，与 0.0.12 的进度条行为一致。</div>
+</div>
 
 </body>
 </html>
