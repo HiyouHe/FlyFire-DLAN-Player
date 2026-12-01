@@ -16,11 +16,18 @@ public sealed class ShareBrowseService : IShareBrowseService
     private static readonly XNamespace Didl = "urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/";
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace Upnp = "urn:schemas-upnp-org:metadata-1-0/upnp/";
+    private readonly ISettingsService settings;
+
+    public ShareBrowseService(ISettingsService settings)
+    {
+        this.settings = settings;
+    }
 
     // 局域网 DLNA 必须直连，禁用系统代理：否则 192.168 网段的 SOAP 请求会被送到代理并可能返回 403。
-    private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, Proxy = null })
+    // 超时按设置动态取值（HttpClient.Timeout 只在请求开始前读取，改设置后下一次请求即生效）。
+    private HttpClient CreateHttp() => new(new HttpClientHandler { UseProxy = false, Proxy = null })
     {
-        Timeout = TimeSpan.FromSeconds(15)
+        Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60))
     };
 
     public async Task<IReadOnlyList<MediaItem>> GetSharesAsync(
@@ -44,8 +51,8 @@ public sealed class ShareBrowseService : IShareBrowseService
                     new XElement("Filter", "*"),
                     new XElement("StartingIndex", "0"),
                     // 部分设备（如 FexNode）把 RequestedCount=0 当作「返回 0 条」而非规范的「全部」，
-                    // 这里给一个足够大的固定值以兼容这类实现。
-                    new XElement("RequestedCount", "1000"),
+                    // 这里给一个足够大的值以兼容这类实现，具体大小由设置决定。
+                    new XElement("RequestedCount", Math.Clamp(settings.BrowsePageSize, 100, 5000).ToString()),
                     new XElement("SortCriteria", string.Empty))));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, device.ContentDirectoryControlUrl)
@@ -55,6 +62,7 @@ public sealed class ShareBrowseService : IShareBrowseService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#Browse\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
+        using var http = CreateHttp();
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)

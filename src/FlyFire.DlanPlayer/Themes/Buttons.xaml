@@ -102,10 +102,12 @@
         </Style.Triggers>
     </Style>
 
-    <!-- 投屏按钮：固定宽度 104px，投屏中由 DataTrigger 切成橙色实心。
+    <!-- 投屏按钮：固定宽度 88px（方案 B，收窄），字号 12；投屏中由 DataTrigger 切成橙色实心。
          DataContext 为 MainViewModel，绑定 IsCasting；文字由 CastButtonText 提供。 -->
     <Style x:Key="CastButton" TargetType="Button" BasedOn="{StaticResource ChipButton}">
-        <Setter Property="Width" Value="104"/>
+        <Setter Property="Width" Value="88"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="6,4"/>
         <Style.Triggers>
             <DataTrigger Binding="{Binding IsCasting}" Value="True">
                 <Setter Property="Background" Value="#FF6B35"/>

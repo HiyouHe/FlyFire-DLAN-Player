@@ -95,20 +95,80 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="网络">
-                    <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                        <TextBlock Text="设备发现间隔（保留入口）" Margin="0,0,0,6"/>
-                        <TextBlock Text="设备超时（保留入口）" Margin="0,0,0,6"/>
-                        <TextBlock Text="端口与手动连接（保留入口）"/>
-                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                            <TextBlock Text="设备发现窗口（秒）" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <TextBox x:Name="DiscoveryWindowBox" Width="120" HorizontalAlignment="Left"
+                                     Text="{Binding DiscoveryWindowSeconds, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="SSDP 搜索持续时长，越大越容易发现慢响应设备，但刷新更慢（2–30）。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+                            <TextBlock Text="投屏设备快速发现（秒）" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <TextBox x:Name="CastDiscoveryBox" Width="120" HorizontalAlignment="Left"
+                                     Text="{Binding CastDiscoverySeconds, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="点击投屏按钮时的短窗口发现时长（1–15）。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+                            <TextBlock Text="DLNA 请求超时（秒）" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <TextBox x:Name="SoapTimeoutBox" Width="120" HorizontalAlignment="Left"
+                                     Text="{Binding SoapTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="共享浏览与投屏控制的 SOAP 请求超时（3–60）。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+                            <TextBlock Text="共享列表每页条数" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <TextBox x:Name="BrowsePageSizeBox" Width="120" HorizontalAlignment="Left"
+                                     Text="{Binding BrowsePageSize, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="向设备请求共享内容的单次条数，内容特别多可调大（100–5000）。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,4,0,14"/>
+
+                            <Button Style="{StaticResource PrimaryToolButton}" Content="应用网络设置"
+                                    Command="{Binding ApplyNetworkSettingsCommand}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="局域网请求始终直连、不走系统代理，以避免 192.168 网段被代理拦截。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
                 <TabItem Header="AI 字幕">
-                    <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                        <TextBlock Text="本地 AI 字幕：Vosk 中文轻量模型，首次使用自动下载" Margin="0,0,0,8"/>
-                        <TextBlock Text="{Binding SubtitleStatus}" Margin="0,0,0,12"
-                                   Foreground="{StaticResource AccentBrush}"/>
-                        <TextBlock Text="字幕按播放进度逐句实时识别并显示；需允许系统音频被捕获。"
-                                   TextWrapping="Wrap"/>
-                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                            <TextBlock Text="本地 AI 字幕：Vosk 中文轻量模型，随播放逐句实时识别。"
+                                       Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding SubtitleStatus}" Margin="0,0,0,12"
+                                       Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap"/>
+
+                            <TextBlock Text="字幕字号" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <TextBox Width="120" HorizontalAlignment="Left"
+                                     Text="{Binding SubtitleFontSize, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Text="画面字幕字体大小（12–48）。"
+                                       FontSize="11" Foreground="#7A7A7A" Margin="0,4,0,14"/>
+
+                            <CheckBox Content="字幕显示在画面顶部（默认底部）"
+                                      IsChecked="{Binding SubtitlePositionTop, Mode=TwoWay}" Margin="0,0,0,10"/>
+                            <CheckBox Content="显示临时识别结果（识别中实时刷新，关闭则仅显示确认后的句子）"
+                                      IsChecked="{Binding SubtitleShowPartial, Mode=TwoWay}"
+                                      Margin="0,0,0,14" TextBlock.Foreground="{StaticResource TextBrush}"/>
+
+                            <Button Style="{StaticResource PrimaryToolButton}" Content="应用字幕显示设置"
+                                    Command="{Binding ApplySubtitleSettingsCommand}" HorizontalAlignment="Left"
+                                    Margin="0,0,0,16"/>
+
+                            <TextBlock Text="字幕模型" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Button Style="{StaticResource ToolButton}" Content="下载 / 重新下载模型"
+                                        Command="{Binding DownloadSubtitleModelCommand}"/>
+                                <Button Style="{StaticResource ToolButton}" Content="删除模型" Margin="8,0,0,0"
+                                        Command="{Binding DeleteSubtitleModelCommand}"/>
+                            </StackPanel>
+                            <TextBlock Text="模型约 42 MB，首次下载后本地缓存；删除后可重新下载。识别需允许系统音频被捕获。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
                 <TabItem Header="缓存">
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">

@@ -6,6 +6,10 @@ public interface ISubtitleService : IDisposable
     bool IsModelReady { get; }
     bool IsListening { get; }
     string ModelStatus { get; }
+    string ModelDirectory { get; }
+
+    /// <summary>删除已下载的模型，便于重新下载。</summary>
+    void DeleteModel();
 
     /// <summary>当前字幕文本（实时 partial / 已确认 final）。</summary>
     string CurrentText { get; }

@@ -5,6 +5,7 @@ namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
 /// 把设置以 JSON 存到 %LOCALAPPDATA%\FlyFire DLAN Player\settings.json。
+/// 新增字段带默认值，旧配置文件缺失字段时自动回退，不影响升级。
 /// </summary>
 public sealed class SettingsService : ISettingsService
 {
@@ -31,6 +32,48 @@ public sealed class SettingsService : ISettingsService
         set => data.GpuAdapterIndex = value;
     }
 
+    public int DiscoveryWindowSeconds
+    {
+        get => data.DiscoveryWindowSeconds;
+        set => data.DiscoveryWindowSeconds = value;
+    }
+
+    public int CastDiscoverySeconds
+    {
+        get => data.CastDiscoverySeconds;
+        set => data.CastDiscoverySeconds = value;
+    }
+
+    public int SoapTimeoutSeconds
+    {
+        get => data.SoapTimeoutSeconds;
+        set => data.SoapTimeoutSeconds = value;
+    }
+
+    public int BrowsePageSize
+    {
+        get => data.BrowsePageSize;
+        set => data.BrowsePageSize = value;
+    }
+
+    public int SubtitleFontSize
+    {
+        get => data.SubtitleFontSize;
+        set => data.SubtitleFontSize = value;
+    }
+
+    public bool SubtitlePositionTop
+    {
+        get => data.SubtitlePositionTop;
+        set => data.SubtitlePositionTop = value;
+    }
+
+    public bool SubtitleShowPartial
+    {
+        get => data.SubtitleShowPartial;
+        set => data.SubtitleShowPartial = value;
+    }
+
     public void Save()
     {
         try
@@ -55,7 +98,15 @@ public sealed class SettingsService : ISettingsService
             {
                 var loaded = JsonSerializer.Deserialize<SettingsData>(File.ReadAllText(SettingsPath));
                 if (loaded is not null)
+                {
+                    // 对数值型做边界归一，避免旧文件或手工编辑写入非法值
+                    loaded.DiscoveryWindowSeconds = Clamp(loaded.DiscoveryWindowSeconds, 2, 30, 8);
+                    loaded.CastDiscoverySeconds = Clamp(loaded.CastDiscoverySeconds, 1, 15, 3);
+                    loaded.SoapTimeoutSeconds = Clamp(loaded.SoapTimeoutSeconds, 3, 60, 15);
+                    loaded.BrowsePageSize = Clamp(loaded.BrowsePageSize, 100, 5000, 1000);
+                    loaded.SubtitleFontSize = Clamp(loaded.SubtitleFontSize, 12, 48, 20);
                     return loaded;
+                }
             }
         }
         catch
@@ -65,9 +116,19 @@ public sealed class SettingsService : ISettingsService
         return new SettingsData();
     }
 
+    private static int Clamp(int value, int min, int max, int fallback) =>
+        value <= 0 ? fallback : Math.Clamp(value, min, max);
+
     private sealed class SettingsData
     {
         public string DecodeMode { get; set; } = "auto";
         public int GpuAdapterIndex { get; set; } = -1;
+        public int DiscoveryWindowSeconds { get; set; } = 8;
+        public int CastDiscoverySeconds { get; set; } = 3;
+        public int SoapTimeoutSeconds { get; set; } = 15;
+        public int BrowsePageSize { get; set; } = 1000;
+        public int SubtitleFontSize { get; set; } = 20;
+        public bool SubtitlePositionTop { get; set; } = false;
+        public bool SubtitleShowPartial { get; set; } = true;
     }
 }

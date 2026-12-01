@@ -59,7 +59,53 @@
             </Grid>
         </Border>
 
-        <!-- 菜单栏已移除：功能入口统一保留在工具栏与底部控制条；关于功能移到工具栏「帮助」按钮 -->
+        <!-- 地址栏：直链（含 m3u8）直接播放；网页地址提取视频候选供选择 -->
+        <Border Grid.Row="1" Background="#161616" BorderBrush="{StaticResource BorderBrushKey}"
+                BorderThickness="0,0,0,1"
+                Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
+            <Grid Margin="12,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="地址" VerticalAlignment="Center" Margin="0,0,8,0"
+                           Foreground="{StaticResource Text2Brush}"/>
+                <TextBox x:Name="AddressBox" Grid.Column="1" Height="28"
+                         Text="{Binding AddressText, UpdateSourceTrigger=PropertyChanged}"
+                         KeyDown="AddressBox_KeyDown"
+                         ToolTip="输入视频直链（支持 m3u8/mp4）或网页地址，回车播放"/>
+                <Button Grid.Column="2" Style="{StaticResource PrimaryToolButton}" Content="播放"
+                        Command="{Binding PlayAddressCommand}" Margin="8,0,0,0"
+                        IsEnabled="{Binding CanPlayAddress}"/>
+            </Grid>
+        </Border>
+
+        <!-- 网页视频候选列表：浮在地址栏下方，有候选时才显示 -->
+        <Border Grid.Row="1" VerticalAlignment="Bottom" Margin="12,0,12,-2" MaxHeight="180"
+                Panel.ZIndex="5" Background="#1C1C1C" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                Visibility="{Binding HasUrlCandidates, Converter={StaticResource BoolToVisibility}}">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <ItemsControl ItemsSource="{Binding UrlCandidates}" Margin="4">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Style="{StaticResource MediaCardButton}" Padding="0" Margin="3"
+                                    Command="{Binding DataContext.PickUrlCandidateCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                    CommandParameter="{Binding}">
+                                <Border Padding="10,7">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" Foreground="{StaticResource TextBrush}"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Url}" Foreground="#7A7A7A" FontSize="10"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
 
         <Border Grid.Row="2" Height="40" Background="#1C1C1C"
                 BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,0,1"
@@ -273,13 +319,24 @@
                                Foreground="#666666" FontSize="11" HorizontalAlignment="Right"
                                VerticalAlignment="Top" Margin="0,14,16,0"
                                Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
-                    <!-- AI 字幕叠加层：逐句实时显示 -->
-                    <Border VerticalAlignment="Bottom" HorizontalAlignment="Stretch"
+                    <!-- AI 字幕叠加层：逐句实时显示，字号/位置由设置即时控制 -->
+                    <Border HorizontalAlignment="Stretch"
                             Padding="24,16" Margin="0,0,0,28"
                             Background="#99000000"
                             Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="VerticalAlignment" Value="Bottom"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SubtitlePositionTop}" Value="True">
+                                        <Setter Property="VerticalAlignment" Value="Top"/>
+                                        <Setter Property="Margin" Value="0,28,0,0"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <TextBlock Text="{Binding SubtitleText}" TextWrapping="Wrap"
-                                   TextAlignment="Center" FontSize="20" Foreground="#FFFFFF"
+                                   TextAlignment="Center" FontSize="{Binding SubtitleFontSize}" Foreground="#FFFFFF"
                                    HorizontalAlignment="Center"/>
                     </Border>
                 </Grid>

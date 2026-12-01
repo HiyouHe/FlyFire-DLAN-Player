@@ -28,11 +28,17 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
     ];
 
     private readonly object gate = new();
+    private readonly ISettingsService settings;
     private Model? model;
     private VoskRecognizer? recognizer;
     private WasapiLoopbackCapture? capture;
     private string currentText = string.Empty;
     private bool disposed;
+
+    public SubtitleService(ISettingsService settings)
+    {
+        this.settings = settings;
+    }
 
     public string ModelDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -209,7 +215,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             if (!string.IsNullOrWhiteSpace(text))
                 UpdateText(text);
         }
-        else
+        else if (settings.SubtitleShowPartial)
         {
             var partial = ExtractText(rec.PartialResult());
             if (!string.IsNullOrWhiteSpace(partial))
@@ -319,6 +325,23 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         catch
         {
             // 忽略
+        }
+    }
+
+    public void DeleteModel()
+    {
+        Stop();
+        model?.Dispose();
+        model = null;
+        try
+        {
+            if (Directory.Exists(ModelDirectory))
+                Directory.Delete(ModelDirectory, recursive: true);
+            ModelStatus = "模型已删除，可重新下载";
+        }
+        catch (Exception ex)
+        {
+            ModelStatus = $"删除模型失败：{ex.Message}";
         }
     }
 

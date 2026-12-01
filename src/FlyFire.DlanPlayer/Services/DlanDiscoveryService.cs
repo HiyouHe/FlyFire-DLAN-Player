@@ -21,6 +21,12 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
     private const int MulticastPort = 1900;
     private static readonly TimeSpan DefaultSearchWindow = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ResendInterval = TimeSpan.FromSeconds(3);
+    private readonly ISettingsService settings;
+
+    public DlanDiscoveryService(ISettingsService settings)
+    {
+        this.settings = settings;
+    }
     private static readonly string[] SearchTargets =
     [
         "urn:schemas-upnp-org:device:MediaServer:1",
@@ -28,8 +34,11 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         "ssdp:all"
     ];
 
-    public Task<IReadOnlyList<DlanDevice>> DiscoverAsync(CancellationToken cancellationToken = default) =>
-        DiscoverAsync(DefaultSearchWindow, cancellationToken);
+    public Task<IReadOnlyList<DlanDevice>> DiscoverAsync(CancellationToken cancellationToken = default)
+    {
+        var window = TimeSpan.FromSeconds(Math.Clamp(settings.DiscoveryWindowSeconds, 2, 30));
+        return DiscoverAsync(window, cancellationToken);
+    }
 
     public async Task<IReadOnlyList<DlanDevice>> DiscoverAsync(
         TimeSpan searchWindow, CancellationToken cancellationToken = default)

@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ISettingsService settingsService;
     private readonly IGpuService gpuService;
     private readonly ILocalMediaShareService localMediaShare;
+    private readonly IUrlMediaService urlMediaService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
@@ -46,7 +47,8 @@ public sealed partial class MainViewModel : ObservableObject
         ISubtitleService subtitleService,
         ISettingsService settingsService,
         IGpuService gpuService,
-        ILocalMediaShareService localMediaShare)
+        ILocalMediaShareService localMediaShare,
+        IUrlMediaService urlMediaService)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
@@ -59,6 +61,7 @@ public sealed partial class MainViewModel : ObservableObject
         this.settingsService = settingsService;
         this.gpuService = gpuService;
         this.localMediaShare = localMediaShare;
+        this.urlMediaService = urlMediaService;
 
         GpuAdapters = gpuService.GetAdapters();
         selectedDecodeMode = NormalizeDecodeMode(settingsService.DecodeMode);
@@ -67,6 +70,15 @@ public sealed partial class MainViewModel : ObservableObject
         if (selectedGpuIndex < -1 || selectedGpuIndex >= GpuAdapters.Count)
             selectedGpuIndex = -1;
         selectedGpuComboIndex = selectedGpuIndex + 1;
+
+        // 网络 / 字幕设置载入
+        discoveryWindowSeconds = settingsService.DiscoveryWindowSeconds;
+        castDiscoverySeconds = settingsService.CastDiscoverySeconds;
+        soapTimeoutSeconds = settingsService.SoapTimeoutSeconds;
+        browsePageSize = settingsService.BrowsePageSize;
+        subtitleFontSize = settingsService.SubtitleFontSize;
+        subtitlePositionTop = settingsService.SubtitlePositionTop;
+        subtitleShowPartial = settingsService.SubtitleShowPartial;
 
         subtitleService.SubtitleChanged += text =>
         {
@@ -164,12 +176,19 @@ public sealed partial class MainViewModel : ObservableObject
         ClearCacheCommand = new RelayCommand(ClearCache);
         RefreshCacheSizeCommand = new RelayCommand(RefreshCacheSize);
         ApplyDecodeSettingsCommand = new RelayCommand(ApplyDecodeSettings);
+        ApplyNetworkSettingsCommand = new RelayCommand(ApplyNetworkSettings);
+        ApplySubtitleSettingsCommand = new RelayCommand(ApplySubtitleSettings);
+        DownloadSubtitleModelCommand = new AsyncRelayCommand(DownloadSubtitleModelAsync, () => !IsBusy);
+        DeleteSubtitleModelCommand = new RelayCommand(DeleteSubtitleModel);
+        PlayAddressCommand = new AsyncRelayCommand(PlayAddressAsync, () => !IsBusy);
+        PickUrlCandidateCommand = new RelayCommand<UrlMediaResult>(PlayUrlCandidate);
 
         SetScene(AppScene.Download);
     }
 
     public ObservableCollection<DlanDevice> Devices { get; } = [];
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
+    public ObservableCollection<UrlMediaResult> UrlCandidates { get; } = [];
 
     [ObservableProperty] private DlanDevice? selectedDevice;
     [ObservableProperty] private MediaItem? selectedMedia;
@@ -222,8 +241,26 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private int selectedGpuComboIndex;
     [ObservableProperty] private string decodeInfoText = "解码：自动";
 
+    // 网络设置（绑定到设置页，保存后写入 settings.json 并作用于服务层）
+    [ObservableProperty] private int discoveryWindowSeconds = 8;
+    [ObservableProperty] private int castDiscoverySeconds = 3;
+    [ObservableProperty] private int soapTimeoutSeconds = 15;
+    [ObservableProperty] private int browsePageSize = 1000;
+
+    // AI 字幕设置（即时生效）
+    [ObservableProperty] private int subtitleFontSize = 20;
+    [ObservableProperty] private bool subtitlePositionTop;
+    [ObservableProperty] private bool subtitleShowPartial = true;
+
+    // 地址栏
+    [ObservableProperty] private string addressText = string.Empty;
+    [ObservableProperty] private bool isAddressBusy;
+    public bool CanPlayAddress => !IsAddressBusy;
+    public bool HasUrlCandidates => UrlCandidates.Count > 0;
+
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
     partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
+    partial void OnIsAddressBusyChanged(bool value) => OnPropertyChanged(nameof(CanPlayAddress));
     partial void OnIsCastingChanged(bool value)
     {
         OnPropertyChanged(nameof(CastButtonText));
@@ -258,7 +295,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>投屏时本地静音开关文案：当前静音则点一下恢复声音。</summary>
     public string LocalSoundButtonText => IsLocalMuted ? "本地声音" : "本地静音";
 
-    /// <summary>投屏按钮文字：投屏中显示「停止投屏」，否则「投屏」；点击均弹设备菜单。</summary>
+    /// <summary>投屏按钮文字：投屏中显示「停止投屏」（点击直接停止），否则「投屏」（点击弹设备菜单）。</summary>
     public string CastButtonText => IsCasting ? "停止投屏" : "投屏";
 
     /// <summary>
@@ -273,7 +310,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>投屏按钮提示：不可用时说明原因，可用时说明操作。</summary>
     public string CastButtonToolTip => IsCasting
-        ? "点击可停止投屏、切换设备或用当前内容重新投屏"
+        ? "点击直接停止投屏并清空接收端画面"
         : CanCast
             ? "点击选择设备投屏（从本机当前进度开始）"
             : "请先播放本地文件或设备共享内容，再投屏";
@@ -335,6 +372,12 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand ClearCacheCommand { get; }
     public IRelayCommand RefreshCacheSizeCommand { get; }
     public IRelayCommand ApplyDecodeSettingsCommand { get; }
+    public IRelayCommand ApplyNetworkSettingsCommand { get; }
+    public IRelayCommand ApplySubtitleSettingsCommand { get; }
+    public IAsyncRelayCommand DownloadSubtitleModelCommand { get; }
+    public IRelayCommand DeleteSubtitleModelCommand { get; }
+    public IAsyncRelayCommand PlayAddressCommand { get; }
+    public IRelayCommand<UrlMediaResult> PickUrlCandidateCommand { get; }
 
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
@@ -580,6 +623,81 @@ public sealed partial class MainViewModel : ObservableObject
         });
     }
 
+    /// <summary>地址栏：直链直接播放；网页则列出提取到的视频候选供选择。</summary>
+    private async Task PlayAddressAsync()
+    {
+        var input = AddressText?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            StatusText = "请先输入视频直链或网页地址";
+            return;
+        }
+
+        IsAddressBusy = true;
+        UrlCandidates.Clear();
+        OnPropertyChanged(nameof(HasUrlCandidates));
+        StatusText = "正在解析地址…";
+        try
+        {
+            var results = await urlMediaService.ResolveAsync(input);
+            if (results.Count == 0)
+            {
+                StatusText = "未解析到可播放地址";
+                return;
+            }
+
+            var direct = results.Where(r => r.IsDirect).ToList();
+            if (direct.Count == 1 && results.Count == 1)
+            {
+                // 单一结果（直链，或页面只提取到一个视频）：直接播放
+                PlayUrlCandidate(direct[0]);
+                return;
+            }
+
+            if (direct.Count == 0)
+            {
+                StatusText = results[0].Message;
+                return;
+            }
+
+            // 多个候选：列出供选择
+            foreach (var result in direct)
+                UrlCandidates.Add(result);
+            OnPropertyChanged(nameof(HasUrlCandidates));
+            StatusText = $"页面中发现 {direct.Count} 个视频，请在候选列表中选择";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"解析地址失败：{ex.Message}";
+        }
+        finally
+        {
+            IsAddressBusy = false;
+        }
+    }
+
+    private void PlayUrlCandidate(UrlMediaResult? result)
+    {
+        if (result is null || !result.IsDirect)
+            return;
+
+        var item = urlMediaService.ToMediaItem(result);
+        UrlCandidates.Clear();
+        OnPropertyChanged(nameof(HasUrlCandidates));
+        // 地址栏播放不影响投屏：接收端继续播放当前内容
+        playbackService.Play(item);
+        foreach (var media in MediaItems)
+            media.IsPlaying = false;
+        SelectedMedia = item;
+        PlayingName = item.Name;
+        PlayingMeta = $"{item.Source} · {item.Meta}";
+        IsPlaybackUnavailable = false;
+        SubtitleText = string.Empty;
+        PlaybackRate = 1f;
+        SetScene(AppScene.Playing);
+        StatusText = $"正在播放网络媒体：{item.Name}";
+    }
+
     private void Previous() => PlayAdjacent(-1);
 
     private void Next() => PlayAdjacent(1);
@@ -647,6 +765,63 @@ public sealed partial class MainViewModel : ObservableObject
         {
             StatusText = $"解码设置已生效：{DecodeInfoText}";
         }
+    }
+
+    /// <summary>保存网络设置：写入 settings.json，后续发现/浏览/投屏请求立即按新值执行。</summary>
+    private void ApplyNetworkSettings()
+    {
+        settingsService.DiscoveryWindowSeconds = Math.Clamp(DiscoveryWindowSeconds, 2, 30);
+        settingsService.CastDiscoverySeconds = Math.Clamp(CastDiscoverySeconds, 1, 15);
+        settingsService.SoapTimeoutSeconds = Math.Clamp(SoapTimeoutSeconds, 3, 60);
+        settingsService.BrowsePageSize = Math.Clamp(BrowsePageSize, 100, 5000);
+        settingsService.Save();
+
+        DiscoveryWindowSeconds = settingsService.DiscoveryWindowSeconds;
+        CastDiscoverySeconds = settingsService.CastDiscoverySeconds;
+        SoapTimeoutSeconds = settingsService.SoapTimeoutSeconds;
+        BrowsePageSize = settingsService.BrowsePageSize;
+        StatusText = $"网络设置已保存：发现 {DiscoveryWindowSeconds}s · SOAP {SoapTimeoutSeconds}s · 每页 {BrowsePageSize} 项";
+    }
+
+    /// <summary>字幕显示设置：写入设置并即时刷新画面上的字幕样式。</summary>
+    private void ApplySubtitleSettings()
+    {
+        settingsService.SubtitleFontSize = Math.Clamp(SubtitleFontSize, 12, 48);
+        settingsService.SubtitlePositionTop = SubtitlePositionTop;
+        settingsService.SubtitleShowPartial = SubtitleShowPartial;
+        settingsService.Save();
+
+        SubtitleFontSize = settingsService.SubtitleFontSize;
+        OnPropertyChanged(nameof(SubtitleFontSize));
+        OnPropertyChanged(nameof(SubtitlePositionTop));
+        StatusText = $"字幕设置已保存：字号 {SubtitleFontSize} · {(SubtitlePositionTop ? "顶部" : "底部")} · " +
+            (SubtitleShowPartial ? "显示临时结果" : "仅最终文本");
+    }
+
+    private async Task DownloadSubtitleModelAsync()
+    {
+        if (IsBusy)
+            return;
+        IsBusy = true;
+        try
+        {
+            var ok = await subtitleService.EnsureModelAsync(
+                new Progress<int>(),
+                new Progress<string>(msg => SubtitleStatus = msg));
+            SubtitleStatus = ok ? subtitleService.ModelStatus : "字幕模型下载失败";
+            StatusText = SubtitleStatus;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void DeleteSubtitleModel()
+    {
+        subtitleService.DeleteModel();
+        SubtitleStatus = subtitleService.ModelStatus;
+        StatusText = SubtitleStatus;
     }
 
     private void RefreshDecodeInfo()
@@ -735,7 +910,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         try
         {
-            var found = await discoveryService.DiscoverAsync(TimeSpan.FromSeconds(3));
+            var window = TimeSpan.FromSeconds(Math.Clamp(settingsService.CastDiscoverySeconds, 1, 15));
+            var found = await discoveryService.DiscoverAsync(window);
             foreach (var device in found)
             {
                 var existing = Devices.FirstOrDefault(d =>
@@ -820,7 +996,7 @@ public sealed partial class MainViewModel : ObservableObject
             StartCastDiagnostic();
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
-            CastStatusText = $"已投屏到 {device.Name}（接收端自行播放；本机换片/停止不影响投屏，点菜单「停止投屏」结束）" +
+            CastStatusText = $"已投屏到 {device.Name}（接收端自行播放；本机换片/停止不影响投屏，点「停止投屏」按钮结束）" +
                 (sharedUrl is null ? string.Empty : " · 本地文件已分享");
             StatusText = CastStatusText;
         }

@@ -1,6 +1,6 @@
 namespace FlyFire.DlanPlayer.Services;
 
-/// <summary>解码相关设置的持久化。</summary>
+/// <summary>应用设置的持久化接口（解码 / 网络 / AI 字幕）。</summary>
 public interface ISettingsService
 {
     /// <summary>解码模式：auto / d3d11va / dxva2 / none(软解)</summary>
@@ -8,6 +8,27 @@ public interface ISettingsService
 
     /// <summary>选中的显卡适配器索引（-1 表示自动/不指定）。</summary>
     int GpuAdapterIndex { get; set; }
+
+    /// <summary>局域网设备发现窗口时长（秒）。</summary>
+    int DiscoveryWindowSeconds { get; set; }
+
+    /// <summary>投屏按钮快速发现设备时长（秒）。</summary>
+    int CastDiscoverySeconds { get; set; }
+
+    /// <summary>DLNA SOAP 请求超时（秒），作用于共享浏览与投屏控制。</summary>
+    int SoapTimeoutSeconds { get; set; }
+
+    /// <summary>单次共享浏览请求条数。</summary>
+    int BrowsePageSize { get; set; }
+
+    /// <summary>AI 字幕字号（像素）。</summary>
+    int SubtitleFontSize { get; set; }
+
+    /// <summary>字幕显示在画面顶部（false=底部）。</summary>
+    bool SubtitlePositionTop { get; set; }
+
+    /// <summary>是否显示 Vosk 的临时识别结果（partial）。</summary>
+    bool SubtitleShowPartial { get; set; }
 
     void Save();
 }

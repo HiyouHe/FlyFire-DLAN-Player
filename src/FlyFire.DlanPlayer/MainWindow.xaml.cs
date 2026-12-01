@@ -77,6 +77,12 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(Point point);
 
+    // GA_ROOT：取命中窗口的顶层根窗口，用于排除设置/关于等本进程其他窗口的点击
+    private const uint GA_ROOT = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
@@ -183,6 +189,12 @@ public partial class MainWindow : Window
                 var hitArea = center.Contains(local);
                 var foreground = GetForegroundWindow();
 
+                // 关键：命中窗口的顶层根窗口必须就是主窗口。
+                // 设置/关于窗口同属本进程，若只用进程归属判定，点设置菜单的 ComboBox/TabItem
+                // 会被误判成视频区单击 → 误推 Play/Pause → 投屏中的电视画面中断。
+                var rootWnd = GetAncestor(hitWnd, GA_ROOT);
+                var isMainWindowHit = rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle;
+
                 var isDouble =
                     (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
                     Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
@@ -195,11 +207,12 @@ public partial class MainWindow : Window
                 {
                     LogDoubleClick($"DOWN scene={viewModel.Scene} at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
                                    $"wnd={hitWnd} cls={cls} pid={hitPid} self={hitPid == selfPid} " +
-                                   $"fg={foreground} main={mainWindowHandle} dbl={isDouble}");
+                                   $"root={rootWnd} mainHit={isMainWindowHit} fg={foreground} " +
+                                   $"main={mainWindowHandle} dbl={isDouble}");
 
-                    // 命中窗口属于本进程即可：static 子窗口点击时无法依赖 GetForegroundWindow
-                    // 一定等于主窗口句柄，用进程归属判定更稳。
-                    if (hitArea && mainWindowHandle != IntPtr.Zero && hitPid == selfPid)
+                    // 用「顶层根窗口 == 主窗口」判定：既能覆盖 static 视频子窗口的点击
+                    // （其子窗口根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
+                    if (hitArea && isMainWindowHit && hitPid == selfPid)
                     {
                         if (isDouble)
                         {
@@ -403,9 +416,17 @@ public partial class MainWindow : Window
         {
             foreach (var device in devices)
             {
+                // libVLC 枚举结果里通常含一个显示名就叫「默认 / Default」的设备，
+                // 它与上面的「系统默认」是同一语义，过滤掉避免两个默认项并存造成困惑。
+                var name = device.DisplayName;
+                if (string.IsNullOrWhiteSpace(name) ||
+                    string.Equals(name, "默认", StringComparison.Ordinal) ||
+                    string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
                 var item = new MenuItem
                 {
-                    Header = device.DisplayName,
+                    Header = name,
                     Tag = device.DeviceIdentifier,
                     IsCheckable = true,
                     IsChecked = string.Equals(current, device.DeviceIdentifier, StringComparison.Ordinal)
@@ -413,7 +434,7 @@ public partial class MainWindow : Window
                 item.Click += (_, _) =>
                 {
                     viewModel.PlaybackService.SetAudioDevice(device.DeviceIdentifier);
-                    StatusHint($"音频输出：{device.DisplayName}");
+                    StatusHint($"音频输出：{name}");
                 };
                 AudioMenu.Items.Add(item);
             }
@@ -448,21 +469,20 @@ public partial class MainWindow : Window
     {
         if (sender is not Button btn || viewModel is null)
             return;
-        // 双保险：本机无可播内容且未投屏时不允许打开投屏菜单
+        // 双保险：本机无可播内容且未投屏时不允许操作
         if (!viewModel.CanCast)
             return;
+
+        // 投屏中：点击按钮直接停止投屏（含清空接收端），不再弹设备菜单
+        if (viewModel.IsCasting)
+        {
+            viewModel.StopCastCommand.Execute(null);
+            return;
+        }
 
         void RebuildMenu(IReadOnlyList<DlanDevice>? devices = null)
         {
             CastMenu.Items.Clear();
-            // 投屏中：菜单首项「停止投屏」；点设备（含当前设备）则用本机当前媒体重新投屏
-            if (viewModel.IsCasting)
-            {
-                var stopItem = new MenuItem { Header = "停止投屏（恢复本地声音）" };
-                stopItem.Click += (_, _) => viewModel.StopCastCommand.Execute(null);
-                CastMenu.Items.Add(stopItem);
-                CastMenu.Items.Add(new Separator());
-            }
             if (devices is null)
             {
                 CastMenu.Items.Add(new MenuItem
@@ -485,11 +505,7 @@ public partial class MainWindow : Window
             {
                 foreach (var device in devices)
                 {
-                    var isCurrent = viewModel.IsCasting &&
-                        string.Equals(device.Usn, viewModel.CastingDeviceUsn, StringComparison.OrdinalIgnoreCase);
-                    var header = $"{device.Name} ({device.IpAddress})" +
-                        (isCurrent ? " · 投屏中（点击用当前内容重新投屏）" : string.Empty);
-                    var item = new MenuItem { Header = header, Tag = device };
+                    var item = new MenuItem { Header = $"{device.Name} ({device.IpAddress})", Tag = device };
                     item.Click += (_, _) => viewModel.CastToDeviceCommand.Execute(device);
                     CastMenu.Items.Add(item);
                 }
@@ -503,6 +519,15 @@ public partial class MainWindow : Window
 
         var targets = await viewModel.DiscoverCastDevicesAsync();
         RebuildMenu(targets);
+    }
+
+    private void AddressBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && viewModel is not null && viewModel.CanPlayAddress)
+        {
+            viewModel.PlayAddressCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
     private void MainWindow_KeyDown(object sender, KeyEventArgs e)

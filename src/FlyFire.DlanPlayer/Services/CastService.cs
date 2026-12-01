@@ -19,10 +19,17 @@ public sealed class CastService : ICastService
     private static readonly XNamespace Didl = "urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/";
     private static readonly XNamespace Dc = "http://purl.org/dc/elements/1.1/";
     private static readonly XNamespace Upnp = "urn:schemas-upnp-org:metadata-1-0/upnp/";
+    private readonly ISettingsService settings;
 
-    private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false, Proxy = null })
+    public CastService(ISettingsService settings)
     {
-        Timeout = TimeSpan.FromSeconds(15)
+        this.settings = settings;
+    }
+
+    // 局域网 DLNA 必须直连，禁用系统代理；超时按设置动态取值。
+    private HttpClient CreateHttp() => new(new HttpClientHandler { UseProxy = false, Proxy = null })
+    {
+        Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60))
     };
 
     public async Task CastAsync(
@@ -273,6 +280,7 @@ public sealed class CastService : ICastService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#{action}\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
+        using var http = CreateHttp();
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
