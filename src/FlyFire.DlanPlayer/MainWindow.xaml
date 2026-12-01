@@ -437,16 +437,15 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
-                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="10,8">
-                                <Button Style="{StaticResource ToolButton}" Content="保存" Padding="6,2"
-                                        ToolTip="保存播放列表到磁盘"
-                                        Command="{Binding SavePlaylistCommand}"/>
-                                <Button Style="{StaticResource ToolButton}" Content="加载" Margin="8,0,0,0"
-                                        Padding="6,2" ToolTip="从磁盘加载播放列表"
-                                        Command="{Binding LoadPlaylistCommand}"/>
-                                <Button Style="{StaticResource ToolButton}" Content="清空" Margin="8,0,0,0"
-                                        Padding="6,2" Command="{Binding ClearPlaylistCommand}"/>
-                            </StackPanel>
+                            <Grid Grid.Row="0" Margin="10,8">
+                                <Button Style="{StaticResource ToolButton}" HorizontalAlignment="Left"
+                                        Content="{Binding ClearButtonText}" Padding="6,2"
+                                        ToolTip="清空播放列表（需二次确认，增删自动保存）"
+                                        Command="{Binding ClearPlaylistCommand}"/>
+                                <TextBlock Text="{Binding PlaylistAutoSaveText}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" Foreground="{StaticResource Text2Brush}"
+                                           FontSize="11"/>
+                            </Grid>
                             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                                 <Grid>
                                     <ItemsControl ItemsSource="{Binding PlaylistItems}" Margin="0,4,0,0">
@@ -566,7 +565,6 @@
                         IsMoveToPointEnabled="True"
                         Minimum="0" Maximum="{Binding SeekMaximum}"
                         Value="{Binding TimeSeconds, Mode=OneWay}" VerticalAlignment="Center"
-                        PreviewMouseDown="SeekSlider_PreviewMouseDown" PreviewMouseUp="SeekSlider_PreviewMouseUp"
                         ValueChanged="SeekSlider_ValueChanged"/>
                 <TextBlock Grid.Column="3" Text="{Binding LengthText}" Margin="8,0,12,0"
                            VerticalAlignment="Center" Foreground="{StaticResource Text2Brush}"/>

@@ -19,6 +19,7 @@ public partial class MainWindow : Window
 {
     private MainViewModel? viewModel;
     private bool seeking;
+    private DispatcherTimer? seekRestoreTimer;
     private WindowState previousWindowState = WindowState.Normal;
     private Rect previousWindowRect;
     private bool previousTopmost;
@@ -113,6 +114,14 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // Slider 的 IsMoveToPointEnabled 类处理器会把 PreviewMouseDown 标记为 Handled，
+        // 普通实例处理器收不到，导致 seeking 未置位、Seek 不执行、滑块被进度回调拉回。
+        // 用 AddHandler(handledEventsToo:true) 保证点击时也能收到。
+        SeekSlider.AddHandler(Slider.PreviewMouseDownEvent,
+            new MouseButtonEventHandler(SeekSlider_PreviewMouseDown), handledEventsToo: true);
+        SeekSlider.AddHandler(Slider.PreviewMouseUpEvent,
+            new MouseButtonEventHandler(SeekSlider_PreviewMouseUp), handledEventsToo: true);
 
         SourceInitialized += MainWindow_SourceInitialized;
 
@@ -560,22 +569,42 @@ public partial class MainWindow : Window
 
     private void SeekSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton != MouseButton.Left)
+            return;
+
         seeking = true;
-        pendingSeekSeconds = -1;
+        // IsMoveToPointEnabled 的类处理器已把 Value 设为点击位置，直接读取作为目标；
+        // 拇指拖动路径则由 ValueChanged 持续更新，两者殊途同归。
+        var max = Math.Max(0, SeekSlider.Maximum);
+        pendingSeekSeconds = double.IsNaN(SeekSlider.Value) || double.IsInfinity(SeekSlider.Value)
+            ? -1 : Math.Clamp(SeekSlider.Value, 0, max);
         if (viewModel is not null)
             viewModel.IsSeeking = true;
     }
 
     private void SeekSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (!seeking)
+            return;
+
+        var target = pendingSeekSeconds;
         seeking = false;
-        if (viewModel is not null)
-        {
-            viewModel.IsSeeking = false;
-            if (pendingSeekSeconds >= 0)
-                viewModel.SeekCommand.Execute(pendingSeekSeconds);
-        }
         pendingSeekSeconds = -1;
+
+        // 先执行 Seek，再延迟复位 IsSeeking：libVLC 的 Seek 是异步的，
+        // 立刻放开会让旧进度回调把 TimeSeconds 写回旧值，滑块再次弹回。
+        if (viewModel is not null && target >= 0)
+            viewModel.SeekCommand.Execute(target);
+
+        seekRestoreTimer?.Stop();
+        seekRestoreTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        seekRestoreTimer.Tick += (_, _) =>
+        {
+            seekRestoreTimer.Stop();
+            if (viewModel is not null && !seeking)
+                viewModel.IsSeeking = false;
+        };
+        seekRestoreTimer.Start();
     }
 
     private void SeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

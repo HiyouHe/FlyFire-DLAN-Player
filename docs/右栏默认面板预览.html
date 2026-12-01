@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>飞火 DLAN 播放器 · 右栏默认面板设计预览</title>
+<style>
+  :root{
+    --bg:#0A0A0A; --panel:#141414; --bar:#1C1C1C; --card:#1A1A1A;
+    --border:#333333; --text:#E8E8E8; --text2:#9A9A9A; --muted:#666666;
+    --accent:#FF6B35; --accent-dim:#332820;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Microsoft YaHei","Segoe UI",sans-serif;font-size:13px;
+       padding:32px 28px 72px;}
+  h1{font-size:18px;font-weight:500;margin:0 0 6px;}
+  h2{font-size:14px;font-weight:500;margin:30px 0 12px;}
+  .lead{color:var(--text2);line-height:1.75;margin:0 0 22px;max-width:980px;}
+  .lead b{color:var(--accent);font-weight:500;}
+  .wrap{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap;}
+
+  /* 左侧：场景选择 + 模拟右栏（真实宽度 240px） */
+  .stage{width:240px;}
+  .stage-label{color:var(--text2);font-size:12px;margin-bottom:10px;}
+  .stage-label b{color:var(--accent);font-weight:500;}
+  .scenes{display:flex;flex-direction:column;gap:6px;margin-bottom:16px;}
+  .scene{background:#181818;border:1px solid var(--border);border-radius:4px;
+         color:var(--text2);font-size:12px;text-align:left;padding:8px 10px;
+         cursor:pointer;transition:all .15s;}
+  .scene:hover{border-color:#555555;color:var(--text);}
+  .scene.active{border-color:var(--accent);color:var(--accent);background:#201713;}
+  .scene .num{color:var(--muted);margin-right:6px;}
+  .scene.active .num{color:var(--accent);}
+
+  .right-panel{width:240px;height:500px;background:var(--panel);
+               border:1px solid var(--border);display:flex;flex-direction:column;}
+  .panel-head{height:38px;flex:none;border-bottom:1px solid var(--border);
+              display:flex;align-items:center;padding:0 10px;}
+  .panel-head .title{color:var(--accent);font-size:13px;white-space:nowrap;
+                     overflow:hidden;text-overflow:ellipsis;}
+  .tools{flex:none;display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border);}
+  .tools button{background:#242424;border:1px solid var(--border);border-radius:3px;
+                color:var(--text2);font-size:11px;padding:3px 9px;cursor:pointer;}
+  .tools button:hover{border-color:var(--accent);color:var(--accent);}
+  .list{flex:1;overflow:auto;}
+  .row{display:flex;align-items:stretch;border-bottom:1px solid var(--border);min-height:38px;}
+  .row.playing{background:var(--accent-dim);box-shadow:inset 3px 0 0 var(--accent);}
+  .row .name{flex:1;min-width:0;display:flex;align-items:center;padding:8px 10px;
+             color:var(--text);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .row.playing .name{color:var(--accent);}
+  .row .act{flex:none;display:flex;align-items:center;padding:0 8px;color:var(--accent);font-size:13px;}
+  .empty{padding:28px 18px;text-align:center;color:var(--text2);font-size:12px;line-height:1.9;}
+  .panel-note{flex:none;border-top:1px solid var(--border);padding:8px 10px;
+              color:var(--text2);font-size:11px;line-height:1.65;}
+  .panel-note b{color:var(--accent);font-weight:500;}
+
+  /* 右侧：规则说明 */
+  .spec{flex:1;min-width:380px;max-width:680px;}
+  table{border-collapse:collapse;width:100%;font-size:12px;}
+  th,td{border:1px solid var(--border);padding:9px 11px;text-align:left;vertical-align:top;line-height:1.7;}
+  th{background:var(--panel);color:var(--text);font-weight:500;}
+  td{color:var(--text2);}
+  td b{color:var(--text);font-weight:500;}
+  code{background:#161616;border:1px solid var(--border);border-radius:3px;
+       padding:1px 5px;color:var(--accent);font-size:11px;}
+  .hint{color:var(--text2);font-size:12px;line-height:1.85;margin-top:16px;
+        border-left:2px solid var(--accent);padding-left:12px;}
+  .hint b{color:var(--accent);font-weight:500;}
+</style>
+</head>
+<body>
+
+<h1>右栏默认面板 · 未播放 DLAN 时显示「播放列表」</h1>
+<p class="lead">
+  右栏现在靠 <b>IsQueuePanelOpen</b> 在两个面板间切换，默认 <b>false</b>（共享内容），且切换只由工具栏/控制条的「播放列表」按钮控制。
+  设计改为：<b>只在播放来源确定、停止、启动这几个时刻设置默认面板</b>——非 DLAN 来源默认显示播放列表，DLAN 共享来源仍默认显示共享内容并高亮当前项。
+  用户之后手动切换始终有效，不被强制锁死。下面点场景按钮可直接看右栏变化。
+</p>
+
+<div class="wrap">
+  <div class="stage">
+    <div class="stage-label">点击切换场景 · 模拟右栏（真实宽度 <b>240px</b>）</div>
+    <div class="scenes" id="scenes"></div>
+    <div class="right-panel">
+      <div class="panel-head"><span class="title" id="panelTitle"></span></div>
+      <div class="tools" id="tools" style="display:none">
+        <button>保存</button><button>加载</button><button>清空</button>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="panel-note" id="note"></div>
+    </div>
+  </div>
+
+  <div class="spec">
+    <h2>默认面板规则</h2>
+    <table>
+      <tr><th>场景</th><th>上下文</th><th>右栏默认</th></tr>
+      <tr><td><b>启动 / 欢迎页</b></td><td><code>None</code></td><td>播放列表</td></tr>
+      <tr><td><b>点设备浏览共享目录</b>（未播放）</td><td><code>None</code></td><td>共享内容 —— <b>例外</b>：用户主动浏览，不抢走视图</td></tr>
+      <tr><td><b>播放 DLAN 共享条目</b></td><td><code>Share</code></td><td>共享内容，并高亮当前播放项</td></tr>
+      <tr><td><b>播放本地文件 / 网络地址</b></td><td><code>Local / Url</code></td><td>播放列表</td></tr>
+      <tr><td><b>从播放列表点播</b></td><td><code>Playlist</code></td><td>播放列表，并高亮当前播放项</td></tr>
+      <tr><td><b>点「停止」</b></td><td><code>None</code></td><td>播放列表</td></tr>
+    </table>
+
+    <h2>实现要点</h2>
+    <table>
+      <tr><th>项目</th><th>设计</th></tr>
+      <tr><td><b>判定入口</b></td><td>新增 <code>SetDefaultRightPanel()</code>：按 <code>playbackContext</code> 设置 <code>IsQueuePanelOpen</code>（<code>Share → false</code>，其余 <code>→ true</code>）。</td></tr>
+      <tr><td><b>调用时机</b></td><td><code>PlayMediaAsync</code> 确定上下文后、<code>StopCommand</code> 清空状态后、构造函数启动时；<code>SelectDeviceAsync</code> 浏览成功时显式设回共享内容（例外）。</td></tr>
+      <tr><td><b>手动优先</b></td><td><b>不修改</b> <code>ToggleQueueCommand</code>：自动设置只发生在上述时刻，之后用户点「播放列表」按钮仍可自由切换，下一次播放来源变化才重新按规则归位。</td></tr>
+      <tr><td><b>标题同步</b></td><td>沿用现有绑定：面板切到播放列表时标题自动显示「播放列表」，共享面板显示 <code>SharePathText</code>（设备名 · 目录）。</td></tr>
+      <tr><td><b>改动文件</b></td><td>仅 <code>MainViewModel.cs</code>，XAML 无需改；升版 <b>0.0.29</b>、更新 README 并发布。</td></tr>
+    </table>
+
+    <p class="hint">
+      <b>需要你拍板的一点：</b>0.0.26 起启动不自动装载 <code>playlist.json</code>，所以「启动默认显示播放列表」时面板是空的（显示「播放列表为空…」引导文案）。
+      如果希望启动就有内容，可以恢复自动填入面板——因为有播放上下文隔离，<b>只填面板、不会抢切集序列、不改变当前播放</b>。
+      推荐保持现状 A（空面板 + 引导），也可以选 B（自动填入）。
+    </p>
+    <p class="hint" style="border-color:#555555">
+      这只是界面设计预览，<b>未改正式代码</b>。确认后说「开始编码」，我按规则改 ViewModel、升版并发布。
+    </p>
+  </div>
+</div>
+
+<script>
+  var shareItems = [
+    '2026年度汇报.mp4',
+    '产品发布片花.mkv',
+    '会议录音_主会场.mp3'
+  ];
+  var playlistItems = [
+    '私藏·演唱会现场.mp4',
+    '纪录片·城市夜行.mkv',
+    '播客精选_第12期.mp3'
+  ];
+
+  var scenes = [
+    {name:'启动 / 欢迎页', ctx:'None', queue:true, title:'播放列表', source:'playlist', playing:-1,
+     note:'未播放 DLAN → 默认 <b>播放列表</b>（当前为空，显示引导文案）'},
+    {name:'点设备浏览共享目录', ctx:'None', queue:false, title:'客厅 NAS · /视频', source:'share', playing:-1,
+     note:'用户主动浏览 → 例外，仍显示 <b>共享内容</b>'},
+    {name:'播放 DLAN 共享条目', ctx:'Share', queue:false, title:'客厅 NAS · /视频', source:'share', playing:0,
+     note:'DLAN 来源 → 默认 <b>共享内容</b>，高亮当前项'},
+    {name:'播放本地 / 网络地址', ctx:'Local / Url', queue:true, title:'播放列表', source:'playlist', playing:1,
+     note:'非 DLAN 来源 → 默认 <b>播放列表</b>，高亮当前项'},
+    {name:'从播放列表点播', ctx:'Playlist', queue:true, title:'播放列表', source:'playlist', playing:0,
+     note:'切集序列就是播放列表 → 默认 <b>播放列表</b>'},
+    {name:'点「停止」播放', ctx:'None', queue:true, title:'播放列表', source:'playlist', playing:-1,
+     note:'播放已结束 → 回到 <b>播放列表</b>'}
+  ];
+
+  var current = 0;
+
+  function renderScenes(){
+    var host = document.getElementById('scenes');
+    host.innerHTML = '';
+    scenes.forEach(function(s, i){
+      var b = document.createElement('button');
+      b.className = 'scene' + (i === current ? ' active' : '');
+      b.innerHTML = '<span class="num">' + (i+1) + '.</span>' + s.name;
+      b.onclick = function(){ current = i; render(); };
+      host.appendChild(b);
+    });
+  }
+
+  function render(){
+    renderScenes();
+    var s = scenes[current];
+    document.getElementById('panelTitle').textContent = s.title;
+    document.getElementById('tools').style.display = s.queue ? 'flex' : 'none';
+
+    var items = s.source === 'share' ? shareItems : playlistItems;
+    var empty = (s.source === 'playlist' && current === 0);
+    var html = '';
+    if(empty){
+      html = '<div class="empty">播放列表为空：在共享内容或播放时点「＋」加入</div>';
+    }else{
+      items.forEach(function(name, i){
+        var playing = (i === s.playing);
+        var act = s.source === 'share' ? '＋' : '×';
+        html += '<div class="row' + (playing ? ' playing' : '') + '">' +
+                '<span class="name">' + name + '</span>' +
+                '<span class="act">' + act + '</span></div>';
+      });
+    }
+    document.getElementById('list').innerHTML = html;
+    document.getElementById('note').innerHTML =
+      '上下文 <b>' + s.ctx + '</b><br>' + s.note;
+  }
+
+  render();
+</script>
+</body>
+</html>

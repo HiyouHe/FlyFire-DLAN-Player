@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FlyFire.DlanPlayer.Models;
@@ -42,6 +43,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     // 本次播放的来源：切集只在这个上下文对应的序列里取项，磁盘存档不能抢走当前序列
     private PlaybackContext playbackContext = PlaybackContext.None;
+    private DispatcherTimer? clearConfirmTimer;
 
     public MainViewModel(
         IDlanDiscoveryService discoveryService,
@@ -91,8 +93,14 @@ public sealed partial class MainViewModel : ObservableObject
         subtitlePositionTop = settingsService.SubtitlePositionTop;
         subtitleShowPartial = settingsService.SubtitleShowPartial;
         playMode = (PlayMode)Math.Clamp(settingsService.PlayMode, 0, 3);
-        // 启动时不自动装载磁盘存档：播放列表是本次会话的工作区，只有点「加载」才填入历史项
-        PlaylistItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsPlaylistEmpty));
+        // 启动自动恢复上次播放列表（只填面板，不播放、不改变当前播放、不抢切集序列）
+        foreach (var saved in playlistService.Load())
+            PlaylistItems.Add(saved);
+        PlaylistItems.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsPlaylistEmpty));
+            OnPropertyChanged(nameof(PlaylistAutoSaveText));
+        };
 
         subtitleService.SubtitleChanged += text =>
         {
@@ -172,6 +180,7 @@ public sealed partial class MainViewModel : ObservableObject
             // 清空上次播放状态：否则投屏按钮仍认为有可投内容，会把上次播放的媒体投出去
             SelectedMedia = null;
             playbackContext = PlaybackContext.None;
+            SetDefaultRightPanel();
             PlayingName = string.Empty;
             PlayingMeta = string.Empty;
             IsPlaying = false;
@@ -214,10 +223,9 @@ public sealed partial class MainViewModel : ObservableObject
         AddToPlaylistCommand = new RelayCommand<MediaItem>(AddToPlaylist);
         RemoveFromPlaylistCommand = new RelayCommand<MediaItem>(RemoveFromPlaylist);
         ClearPlaylistCommand = new RelayCommand(ClearPlaylist);
-        SavePlaylistCommand = new RelayCommand(SavePlaylist);
-        LoadPlaylistCommand = new RelayCommand(LoadPlaylist);
 
         SetScene(AppScene.Download);
+        SetDefaultRightPanel();
     }
 
     public ObservableCollection<DlanDevice> Devices { get; } = [];
@@ -322,6 +330,11 @@ public sealed partial class MainViewModel : ObservableObject
     public string PlayModeKey => PlayMode.ToString();
     public string PlayModeToolTip => $"播放模式：{PlayModeText}（点击切换）";
     public bool IsPlaylistEmpty => PlaylistItems.Count == 0;
+    public string PlaylistAutoSaveText => $"自动保存 · {PlaylistItems.Count} 项";
+    public string ClearButtonText => IsClearConfirming ? "确认清空？" : "清空";
+    [ObservableProperty] private bool isClearConfirming;
+
+    partial void OnIsClearConfirmingChanged(bool value) => OnPropertyChanged(nameof(ClearButtonText));
 
     partial void OnShowAllDevicesChanged(bool value) => NotifyDeviceListChanged();
 
@@ -510,8 +523,6 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand<MediaItem> AddToPlaylistCommand { get; }
     public IRelayCommand<MediaItem> RemoveFromPlaylistCommand { get; }
     public IRelayCommand ClearPlaylistCommand { get; }
-    public IRelayCommand SavePlaylistCommand { get; }
-    public IRelayCommand LoadPlaylistCommand { get; }
 
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
@@ -662,6 +673,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task LoadSharesAsync(DlanDevice device, string objectId, string pathText)
     {
+        // 例外：用户主动浏览共享目录时，右栏回到共享内容面板（不强制显示播放列表）
+        IsQueuePanelOpen = false;
         StatusText = "正在读取共享内容";
         try
         {
@@ -725,7 +738,10 @@ public sealed partial class MainViewModel : ObservableObject
 
         // 只有真正开播才切换上下文；点文件夹浏览不影响当前播放序列
         if (context.HasValue)
+        {
             playbackContext = context.Value;
+            SetDefaultRightPanel();
+        }
 
         foreach (var media in MediaItems)
             media.IsPlaying = ReferenceEquals(media, item);
@@ -830,6 +846,13 @@ public sealed partial class MainViewModel : ObservableObject
     private void Next() => PlayAdjacent(1);
 
     /// <summary>本次播放所属序列，与磁盘存档、右栏面板是否装载无关。</summary>
+    /// <summary>
+    /// 按播放来源设置右栏默认面板：仅 DLAN 共享显示共享内容，其余显示播放列表。
+    /// 只在播放来源确定、停止、启动时调用；用户手动切换后不再被强制覆盖。
+    /// </summary>
+    private void SetDefaultRightPanel() =>
+        IsQueuePanelOpen = playbackContext != PlaybackContext.Share;
+
     private IReadOnlyList<MediaItem> CurrentPlaySequence => playbackContext switch
     {
         PlaybackContext.Share => MediaItems,
@@ -975,28 +998,31 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = $"已从播放列表移除：{item.Name}";
     }
 
+    /// <summary>清空播放列表：两段式确认，第一次点击进入确认态（5 秒自动复位），第二次才清空。</summary>
     private void ClearPlaylist()
     {
+        if (!IsClearConfirming)
+        {
+            IsClearConfirming = true;
+            StatusText = "再点一次「确认清空」才生效（5 秒内有效）";
+            clearConfirmTimer?.Stop();
+            clearConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            clearConfirmTimer.Tick += (_, _) => ResetClearConfirm();
+            clearConfirmTimer.Start();
+            return;
+        }
+
+        ResetClearConfirm();
         PlaylistItems.Clear();
         playlistService.Save(PlaylistItems);
-        StatusText = "播放列表已清空";
+        StatusText = "播放列表已清空（已自动保存）";
     }
 
-    private void SavePlaylist()
+    private void ResetClearConfirm()
     {
-        playlistService.Save(PlaylistItems);
-        StatusText = $"播放列表已保存（{PlaylistItems.Count} 项）：{playlistService.FilePath}";
-    }
-
-    private void LoadPlaylist()
-    {
-        var items = playlistService.Load();
-        PlaylistItems.Clear();
-        foreach (var item in items)
-            PlaylistItems.Add(item);
-        StatusText = items.Count == 0
-            ? "没有已保存的播放列表"
-            : $"已加载播放列表（{PlaylistItems.Count} 项，仅填入播放列表，不改变当前播放）";
+        clearConfirmTimer?.Stop();
+        clearConfirmTimer = null;
+        IsClearConfirming = false;
     }
 
     private void ToggleFullscreen()

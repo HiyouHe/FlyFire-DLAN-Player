@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>飞火 DLAN 播放器 · 播放列表按钮重设计预览</title>
+<style>
+  :root{
+    --bg:#0A0A0A; --panel:#141414; --bar:#1C1C1C; --card:#1A1A1A;
+    --border:#333333; --text:#E8E8E8; --text2:#9A9A9A; --muted:#666666;
+    --accent:#FF6B35; --accent-dim:#332820;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Microsoft YaHei","Segoe UI",sans-serif;font-size:13px;
+       padding:32px 28px 72px;}
+  h1{font-size:18px;font-weight:500;margin:0 0 6px;}
+  h2{font-size:14px;font-weight:500;margin:28px 0 12px;}
+  .lead{color:var(--text2);line-height:1.75;margin:0 0 22px;max-width:980px;}
+  .lead b{color:var(--accent);font-weight:500;}
+  .wrap{display:flex;gap:26px;align-items:flex-start;flex-wrap:wrap;}
+
+  .stage{width:240px;}
+  .stage-label{color:var(--text2);font-size:12px;margin-bottom:10px;}
+  .stage-label b{color:var(--accent);font-weight:500;}
+  .compare{font-size:11px;color:var(--text2);line-height:1.8;margin-bottom:14px;}
+  .compare .old{color:#777;text-decoration:line-through;}
+  .compare .new{color:var(--accent);}
+
+  .right-panel{width:240px;height:430px;background:var(--panel);
+               border:1px solid var(--border);display:flex;flex-direction:column;}
+  .panel-head{height:38px;flex:none;border-bottom:1px solid var(--border);
+              display:flex;align-items:center;padding:0 10px;}
+  .panel-head .title{color:var(--accent);font-size:13px;}
+  .tools{flex:none;display:flex;align-items:center;gap:8px;
+         padding:8px 10px;border-bottom:1px solid var(--border);}
+  .tools .clear{background:#242424;border:1px solid var(--border);border-radius:3px;
+                color:var(--text2);font-size:11px;padding:3px 10px;cursor:pointer;white-space:nowrap;}
+  .tools .clear:hover{border-color:var(--accent);color:var(--accent);}
+  .tools .clear.confirm{border-color:var(--accent);color:var(--accent);background:#201713;}
+  .tools .auto{margin-left:auto;color:var(--muted);font-size:10px;white-space:nowrap;}
+  .list{flex:1;overflow:auto;}
+  .row{display:flex;align-items:center;border-bottom:1px solid var(--border);min-height:38px;}
+  .row .name{flex:1;min-width:0;padding:8px 10px;color:var(--text);font-size:12px;
+             white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .row .act{flex:none;padding:0 8px;color:var(--accent);font-size:13px;}
+  .empty{padding:28px 18px;text-align:center;color:var(--text2);font-size:12px;line-height:1.9;}
+  .panel-foot{flex:none;border-top:1px solid var(--border);padding:8px 10px;
+              color:var(--text2);font-size:11px;line-height:1.65;}
+  .panel-foot b{color:var(--accent);font-weight:500;}
+  .reset{margin-top:10px;background:transparent;border:1px solid var(--border);border-radius:3px;
+         color:var(--text2);font-size:11px;padding:5px 10px;cursor:pointer;}
+  .reset:hover{border-color:var(--accent);color:var(--accent);}
+
+  .spec{flex:1;min-width:380px;max-width:680px;}
+  table{border-collapse:collapse;width:100%;font-size:12px;}
+  th,td{border:1px solid var(--border);padding:9px 11px;text-align:left;vertical-align:top;line-height:1.7;}
+  th{background:var(--panel);color:var(--text);font-weight:500;}
+  td{color:var(--text2);}
+  td b{color:var(--text);font-weight:500;}
+  code{background:#161616;border:1px solid var(--border);border-radius:3px;
+       padding:1px 5px;color:var(--accent);font-size:11px;}
+  .hint{color:var(--text2);font-size:12px;line-height:1.85;margin-top:16px;
+        border-left:2px solid var(--accent);padding-left:12px;}
+  .hint b{color:var(--accent);font-weight:500;}
+</style>
+</head>
+<body>
+
+<h1>播放列表按钮 · 去掉「保存 / 加载」，只留「清空」</h1>
+<p class="lead">
+  你的直觉是对的，而且比想象中更彻底：代码里 <code>AddToPlaylist</code> / <code>RemoveFromPlaylist</code> / <code>ClearPlaylist</code>
+  <b>每次变更都已经自动写盘</b>，所以「保存」只是把同样内容再写一遍，纯冗余。
+  「加载」的唯一价值来自 0.0.26 的「启动不自动装载」——这是人为制造的必要性：启动时自动恢复，加载按钮也就没必要了。
+  下面模拟新的按钮行，可以点「清空」体验两段式防误触。
+</p>
+
+<div class="wrap">
+  <div class="stage">
+    <div class="stage-label">模拟右栏（真实宽度 <b>240px</b>）</div>
+    <div class="compare"><span class="old">保存　加载　清空</span> → <span class="new">清空 · 自动保存</span></div>
+    <div class="right-panel">
+      <div class="panel-head"><span class="title">播放列表</span></div>
+      <div class="tools">
+        <button class="clear" id="clearBtn" onclick="clearClick()">清空</button>
+        <span class="auto" id="autoText">自动保存 · 3 项</span>
+      </div>
+      <div class="list" id="list"></div>
+      <div class="panel-foot" id="foot"></div>
+    </div>
+    <button class="reset" onclick="resetDemo()">重置演示数据</button>
+  </div>
+
+  <div class="spec">
+    <h2>现状与重新设计</h2>
+    <table>
+      <tr><th>按钮</th><th>现状</th><th>新设计</th></tr>
+      <tr><td><b>保存</b></td><td>写 <code>playlist.json</code>；但增删清空时<b>已经自动写过</b>，重复操作</td><td><b>删除</b></td></tr>
+      <tr><td><b>加载</b></td><td>从磁盘读回面板；只因启动不自动装载才有存在感</td><td><b>删除</b>，改为<b>启动自动恢复</b>到面板（只填面板、不抢切集序列、不改变当前播放）</td></tr>
+      <tr><td><b>清空</b></td><td>一键清空并立即写盘，误触不可撤销</td><td><b>保留</b>，改为两段式：第一次点变「确认清空？」，5 秒内再点才执行</td></tr>
+      <tr><td><b>提示</b></td><td>无，用户不知道是否持久化</td><td>工具行右侧灰色小字「自动保存 · N 项」，让状态可见</td></tr>
+    </table>
+
+    <h2>实现要点与安全性</h2>
+    <table>
+      <tr><th>项目</th><th>设计</th></tr>
+      <tr><td><b>启动恢复</b></td><td>构造函数里恢复 <code>foreach (var saved in playlistService.Load()) PlaylistItems.Add(saved)</code>，位置就在现在「启动时不自动装载」注释处。</td></tr>
+      <tr><td><b>不会重犯旧 bug</b></td><td>0.0.26 的「加载变历史视频」根因是已删除的 <code>ActivePlaySource</code> 全局规则。现在 <code>CurrentPlaySequence</code> 按 <code>playbackContext</code> 取，启动时上下文为 <code>None</code> 且没有播放，<b>自动恢复只填面板、不播放、不投屏、不改变切集序列</b>。</td></tr>
+      <tr><td><b>删掉的代码</b></td><td>XAML 三个按钮 → 一个；VM 删 <code>SavePlaylist/LoadPlaylist</code> 方法与命令属性；<code>playlistService.Save</code> 调用保留在增删清空中不变。</td></tr>
+      <tr><td><b>清空确认</b></td><td>VM 加 <code>IsClearConfirming</code> 与 5 秒 <code>DispatcherTimer</code> 自动复位；第一次点只改按钮文字并提示「再点一次确认清空」，第二次才调用 <code>ClearPlaylist</code>。</td></tr>
+      <tr><td><b>改动文件</b></td><td><code>MainWindow.xaml</code>、<code>MainViewModel.cs</code>、<code>README.md</code>、版本文件；拟升版 <b>0.0.29</b>（与上一轮右栏默认面板可合并为同一版）。</td></tr>
+    </table>
+
+    <p class="hint">
+      <b>顺带解决上一轮的待拍板项：</b>删掉「加载」后，启动自动恢复成为必选项——右栏默认显示播放列表时就有内容可看，不必再在 A（空面板）/ B（自动填入）之间选。
+    </p>
+    <p class="hint" style="border-color:#555555">
+      这只是设计预览，<b>未改正式代码</b>。确认后说「开始编码」，我一并把这项与上一轮的右栏默认面板规则做掉、升版发布。
+    </p>
+  </div>
+</div>
+
+<script>
+  var items = ['私藏·演唱会现场.mp4', '纪录片·城市夜行.mkv', '播客精选_第12期.mp3'];
+  var confirming = false;
+  var timer = null;
+
+  function render(){
+    document.getElementById('list').innerHTML = items.length
+      ? items.map(function(n){
+          return '<div class="row"><span class="name">' + n + '</span><span class="act">×</span></div>';
+        }).join('')
+      : '<div class="empty">播放列表为空：在共享内容或播放时点「＋」加入</div>';
+    document.getElementById('autoText').textContent = '自动保存 · ' + items.length + ' 项';
+    document.getElementById('foot').innerHTML = confirming
+      ? '再点一次<b>确认清空</b>（5 秒内有效）'
+      : '增删自动写入本地存档，无需手动保存';
+  }
+
+  function clearClick(){
+    var btn = document.getElementById('clearBtn');
+    if(!confirming){
+      confirming = true;
+      btn.textContent = '确认清空？';
+      btn.className = 'clear confirm';
+      render();
+      timer = setTimeout(function(){
+        confirming = false;
+        btn.textContent = '清空';
+        btn.className = 'clear';
+        render();
+      }, 5000);
+      return;
+    }
+    clearTimeout(timer);
+    confirming = false;
+    btn.textContent = '清空';
+    btn.className = 'clear';
+    items = [];
+    render();
+  }
+
+  function resetDemo(){
+    clearTimeout(timer);
+    confirming = false;
+    var btn = document.getElementById('clearBtn');
+    btn.textContent = '清空';
+    btn.className = 'clear';
+    items = ['私藏·演唱会现场.mp4', '纪录片·城市夜行.mkv', '播客精选_第12期.mp3'];
+    render();
+  }
+
+  render();
+</script>
+</body>
+</html>
