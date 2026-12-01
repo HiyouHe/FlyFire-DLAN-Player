@@ -40,6 +40,7 @@ public partial class App : Application
         collection.AddSingleton<ILocalMediaShareService, LocalMediaShareService>();
         collection.AddSingleton<IMediaSliceService, MediaSliceService>();
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
+        collection.AddSingleton<IPlaylistService, PlaylistService>();
         collection.AddSingleton<MainViewModel>();
 
         services = collection.BuildServiceProvider();

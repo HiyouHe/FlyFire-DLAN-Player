@@ -74,6 +74,12 @@ public sealed class SettingsService : ISettingsService
         set => data.SubtitleShowPartial = value;
     }
 
+    public int PlayMode
+    {
+        get => data.PlayMode;
+        set => data.PlayMode = value;
+    }
+
     public void Save()
     {
         try
@@ -105,6 +111,7 @@ public sealed class SettingsService : ISettingsService
                     loaded.SoapTimeoutSeconds = Clamp(loaded.SoapTimeoutSeconds, 3, 60, 15);
                     loaded.BrowsePageSize = Clamp(loaded.BrowsePageSize, 100, 5000, 1000);
                     loaded.SubtitleFontSize = Clamp(loaded.SubtitleFontSize, 12, 48, 20);
+                    loaded.PlayMode = Math.Clamp(loaded.PlayMode, 0, 3);
                     return loaded;
                 }
             }
@@ -130,5 +137,6 @@ public sealed class SettingsService : ISettingsService
         public int SubtitleFontSize { get; set; } = 20;
         public bool SubtitlePositionTop { get; set; } = false;
         public bool SubtitleShowPartial { get; set; } = true;
+        public int PlayMode { get; set; } = 0;
     }
 }

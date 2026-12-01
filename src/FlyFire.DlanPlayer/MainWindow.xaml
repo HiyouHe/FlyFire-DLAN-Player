@@ -122,8 +122,10 @@
                         IsEnabled="{Binding CanCast}"/>
                 <Button Style="{StaticResource ToolButton}" Content="AI 字幕" Command="{Binding ToggleSubtitleCommand}"
                         ToolTip="{Binding SubtitleStatus}"/>
+                <Button Style="{StaticResource ToolButton}" Content="加入列表" Command="{Binding AddCurrentToPlaylistCommand}"
+                        ToolTip="把当前播放的媒体加入播放列表"/>
                 <Button Style="{StaticResource ToolButton}" Content="队列" Command="{Binding ToggleQueueCommand}"
-                        ToolTip="显示/隐藏播放队列"/>
+                        ToolTip="显示/隐藏播放列表"/>
                 <Button Style="{StaticResource ToolButton}" Content="设置" Command="{Binding OpenSettingsCommand}"/>
                 <Button Style="{StaticResource ToolButton}" Content="帮助" Command="{Binding OpenAboutCommand}"/>
             </StackPanel>
@@ -356,7 +358,7 @@
                             <TextBlock Text="{Binding SharePathText}" Foreground="{StaticResource AccentBrush}"
                                        VerticalAlignment="Center"
                                        Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
-                            <TextBlock Text="播放队列" Foreground="{StaticResource AccentBrush}"
+                            <TextBlock Text="播放列表" Foreground="{StaticResource AccentBrush}"
                                        VerticalAlignment="Center"
                                        Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}"/>
                         </Grid>
@@ -367,25 +369,45 @@
                             <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Style="{StaticResource MediaCardButton}" Padding="0"
-                                                Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                CommandParameter="{Binding}">
-                                            <Border Padding="12,10" BorderBrush="#333333" BorderThickness="0,0,0,1">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="0"
+                                                    Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}">
+                                                <Border Padding="12,10" BorderBrush="#333333" BorderThickness="0,0,0,1">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                    <Setter Property="Background" Value="#332820"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                </Border>
+                                            </Button>
+                                            <!-- 加入播放列表：文件夹不可加入，按钮按 IsPlayable 显示 -->
+                                            <Button Grid.Column="1"
+                                                    Content="＋" Padding="8,2" Margin="0,0,8,0"
+                                                    ToolTip="加入播放列表"
+                                                    Command="{Binding DataContext.AddToPlaylistCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource AccentToolButton}">
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                                <Setter Property="Background" Value="#332820"/>
+                                                            <DataTrigger Binding="{Binding IsPlayable}" Value="False">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </Border.Style>
-                                                <StackPanel Orientation="Horizontal">
-                                                    <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
-                                                               TextTrimming="CharacterEllipsis"/>
-                                                </StackPanel>
-                                            </Border>
-                                        </Button>
+                                                </Button.Style>
+                                            </Button>
+                                        </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -395,43 +417,64 @@
                                        Visibility="{Binding IsShareEmpty, Converter={StaticResource BoolToVisibility}}"/>
                         </Grid>
 
-                        <!-- 播放队列（点「队列」按钮切换） -->
+                        <!-- 播放列表（点「队列」按钮切换）：独立于设备共享列表，可持久化 -->
                         <Grid Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
                             <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="10,8">
-                                <TextBlock Text="播放队列" Foreground="{StaticResource AccentBrush}"
-                                           VerticalAlignment="Center"/>
-                                <Button Style="{StaticResource ToolButton}" Content="清空" Margin="12,0,0,0"
-                                        Padding="6,2" Command="{Binding ClearQueueCommand}"/>
+                                <Button Style="{StaticResource ToolButton}" Content="保存" Padding="6,2"
+                                        ToolTip="保存播放列表到磁盘"
+                                        Command="{Binding SavePlaylistCommand}"/>
+                                <Button Style="{StaticResource ToolButton}" Content="加载" Margin="8,0,0,0"
+                                        Padding="6,2" ToolTip="从磁盘加载播放列表"
+                                        Command="{Binding LoadPlaylistCommand}"/>
+                                <Button Style="{StaticResource ToolButton}" Content="清空" Margin="8,0,0,0"
+                                        Padding="6,2" Command="{Binding ClearPlaylistCommand}"/>
                             </StackPanel>
                             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                                <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Padding="10,8" BorderBrush="#333333" BorderThickness="0,0,0,1">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="4"
-                                                            Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}">
-                                                        <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
-                                                                   TextTrimming="CharacterEllipsis" Margin="4,0"/>
-                                                    </Button>
-                                                    <Button Grid.Column="1" Style="{StaticResource AccentToolButton}"
-                                                            Content="×" Padding="6,2"
-                                                            Command="{Binding DataContext.RemoveFromQueueCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <Grid>
+                                    <ItemsControl ItemsSource="{Binding PlaylistItems}" Margin="0,4,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Padding="10,8" BorderBrush="#333333" BorderThickness="0,0,0,1">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                                    <Setter Property="Background" Value="#332820"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="4"
+                                                                Command="{Binding DataContext.PlayMediaCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                                       TextTrimming="CharacterEllipsis" Margin="4,0"/>
+                                                        </Button>
+                                                        <Button Grid.Column="1" Style="{StaticResource AccentToolButton}"
+                                                                Content="×" Padding="6,2"
+                                                                ToolTip="从播放列表移除"
+                                                                Command="{Binding DataContext.RemoveFromPlaylistCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="播放列表为空：在共享内容或播放时点「＋」加入"
+                                               Foreground="{StaticResource Text2Brush}" FontSize="12"
+                                               TextWrapping="Wrap" Margin="18,20" HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding IsPlaylistEmpty, Converter={StaticResource BoolToVisibility}}"/>
+                                </Grid>
                             </ScrollViewer>
                         </Grid>
                     </Grid>
@@ -451,6 +494,11 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 播放模式：一个按钮循环切换四种模式 -->
+                    <Button Style="{StaticResource PlaybackControlButton}" Command="{Binding CyclePlayModeCommand}"
+                            ToolTip="{Binding PlayModeToolTip}" Width="46" Margin="0,0,6,0">
+                        <TextBlock Text="{Binding PlayModeGlyph}" FontSize="18" Foreground="{StaticResource AccentBrush}"/>
+                    </Button>
                     <Button Style="{StaticResource PlaybackControlButton}" Command="{Binding PreviousCommand}" ToolTip="上一个">
                         <Path Width="16" Height="16" Stretch="Uniform" Fill="{StaticResource AccentBrush}"
                               Data="M14,4 L14,16 L6,10 Z M3,4 L5,4 L5,16 L3,16 Z"/>

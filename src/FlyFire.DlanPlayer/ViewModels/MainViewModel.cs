@@ -23,8 +23,10 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ILocalMediaShareService localMediaShare;
     private readonly IMediaSliceService mediaSliceService;
     private readonly IUrlMediaService urlMediaService;
+    private readonly IPlaylistService playlistService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
+    private readonly Random shuffleRandom = new();
 
     // 投屏状态：起点对齐 + 指令同步（播放/暂停/拖动），接收端自行播放
     private DlanDevice? castingDevice;
@@ -51,7 +53,8 @@ public sealed partial class MainViewModel : ObservableObject
         IGpuService gpuService,
         ILocalMediaShareService localMediaShare,
         IMediaSliceService mediaSliceService,
-        IUrlMediaService urlMediaService)
+        IUrlMediaService urlMediaService,
+        IPlaylistService playlistService)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
@@ -66,6 +69,7 @@ public sealed partial class MainViewModel : ObservableObject
         this.localMediaShare = localMediaShare;
         this.mediaSliceService = mediaSliceService;
         this.urlMediaService = urlMediaService;
+        this.playlistService = playlistService;
 
         GpuAdapters = gpuService.GetAdapters();
         selectedDecodeMode = NormalizeDecodeMode(settingsService.DecodeMode);
@@ -83,6 +87,10 @@ public sealed partial class MainViewModel : ObservableObject
         subtitleFontSize = settingsService.SubtitleFontSize;
         subtitlePositionTop = settingsService.SubtitlePositionTop;
         subtitleShowPartial = settingsService.SubtitleShowPartial;
+        playMode = (PlayMode)Math.Clamp(settingsService.PlayMode, 0, 3);
+        foreach (var saved in playlistService.Load())
+            PlaylistItems.Add(saved);
+        PlaylistItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(IsPlaylistEmpty));
 
         subtitleService.SubtitleChanged += text =>
         {
@@ -111,6 +119,16 @@ public sealed partial class MainViewModel : ObservableObject
                 LengthSeconds = length;
             }
 
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                Apply();
+            else
+                dispatcher.BeginInvoke(Apply);
+        };
+        // 媒体自然播完：按播放模式决定切集/重播/停住。EndReached 在工作线程触发，需 Dispatcher。
+        playbackService.EndReached += () =>
+        {
+            void Apply() => HandlePlaybackEnded();
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null || dispatcher.CheckAccess())
                 Apply();
@@ -155,6 +173,8 @@ public sealed partial class MainViewModel : ObservableObject
             IsPlaybackUnavailable = false;
             foreach (var media in MediaItems)
                 media.IsPlaying = false;
+            foreach (var media in PlaylistItems)
+                media.IsPlaying = false;
             TimeSeconds = 0;
             LengthSeconds = 0;
             PlaybackRate = 1f;
@@ -186,12 +206,20 @@ public sealed partial class MainViewModel : ObservableObject
         DeleteSubtitleModelCommand = new RelayCommand(DeleteSubtitleModel);
         PlayAddressCommand = new AsyncRelayCommand(PlayAddressAsync, () => !IsBusy);
         PickUrlCandidateCommand = new RelayCommand<UrlMediaResult>(PlayUrlCandidate);
+        CyclePlayModeCommand = new RelayCommand(CyclePlayMode);
+        AddCurrentToPlaylistCommand = new RelayCommand(() => AddToPlaylist(SelectedMedia), () => SelectedMedia is { IsPlayable: true });
+        AddToPlaylistCommand = new RelayCommand<MediaItem>(AddToPlaylist);
+        RemoveFromPlaylistCommand = new RelayCommand<MediaItem>(RemoveFromPlaylist);
+        ClearPlaylistCommand = new RelayCommand(ClearPlaylist);
+        SavePlaylistCommand = new RelayCommand(SavePlaylist);
+        LoadPlaylistCommand = new RelayCommand(LoadPlaylist);
 
         SetScene(AppScene.Download);
     }
 
     public ObservableCollection<DlanDevice> Devices { get; } = [];
     public ObservableCollection<MediaItem> MediaItems { get; } = [];
+    public ObservableCollection<MediaItem> PlaylistItems { get; } = [];
     public ObservableCollection<UrlMediaResult> UrlCandidates { get; } = [];
 
     [ObservableProperty] private DlanDevice? selectedDevice;
@@ -262,9 +290,36 @@ public sealed partial class MainViewModel : ObservableObject
     public bool CanPlayAddress => !IsAddressBusy;
     public bool HasUrlCandidates => UrlCandidates.Count > 0;
 
+    // 播放模式与播放列表
+    [ObservableProperty] private PlayMode playMode = PlayMode.ListLoop;
+    public string PlayModeText => PlayMode switch
+    {
+        PlayMode.ListLoop => "列表循环",
+        PlayMode.Sequential => "顺序播放",
+        PlayMode.SingleLoop => "单曲循环",
+        PlayMode.Shuffle => "随机播放",
+        _ => "列表循环"
+    };
+    public string PlayModeGlyph => PlayMode switch
+    {
+        PlayMode.ListLoop => "⟳",
+        PlayMode.Sequential => "→",
+        PlayMode.SingleLoop => "↻",
+        PlayMode.Shuffle => "⤨",
+        _ => "⟳"
+    };
+    public string PlayModeToolTip => $"播放模式：{PlayModeText}（点击切换）";
+    public bool IsPlaylistEmpty => PlaylistItems.Count == 0;
+
     partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
     partial void OnIsLocalMutedChanged(bool value) => OnPropertyChanged(nameof(LocalSoundButtonText));
     partial void OnIsAddressBusyChanged(bool value) => OnPropertyChanged(nameof(CanPlayAddress));
+    partial void OnPlayModeChanged(PlayMode value)
+    {
+        OnPropertyChanged(nameof(PlayModeText));
+        OnPropertyChanged(nameof(PlayModeGlyph));
+        OnPropertyChanged(nameof(PlayModeToolTip));
+    }
     partial void OnIsCastingChanged(bool value)
     {
         OnPropertyChanged(nameof(CastButtonText));
@@ -278,6 +333,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CanCast));
         OnPropertyChanged(nameof(CastButtonToolTip));
         CastToDeviceCommand.NotifyCanExecuteChanged();
+        AddCurrentToPlaylistCommand.NotifyCanExecuteChanged();
     }
     partial void OnSceneChanged(AppScene value)
     {
@@ -409,6 +465,13 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand DeleteSubtitleModelCommand { get; }
     public IAsyncRelayCommand PlayAddressCommand { get; }
     public IRelayCommand<UrlMediaResult> PickUrlCandidateCommand { get; }
+    public IRelayCommand CyclePlayModeCommand { get; }
+    public IRelayCommand AddCurrentToPlaylistCommand { get; }
+    public IRelayCommand<MediaItem> AddToPlaylistCommand { get; }
+    public IRelayCommand<MediaItem> RemoveFromPlaylistCommand { get; }
+    public IRelayCommand ClearPlaylistCommand { get; }
+    public IRelayCommand SavePlaylistCommand { get; }
+    public IRelayCommand LoadPlaylistCommand { get; }
 
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
@@ -625,7 +688,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         foreach (var media in MediaItems)
-            media.IsPlaying = media == item;
+            media.IsPlaying = ReferenceEquals(media, item);
+        foreach (var media in PlaylistItems)
+            media.IsPlaying = ReferenceEquals(media, item);
 
         SelectedMedia = item;
         PlayingName = item.Name;
@@ -733,16 +798,142 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void Next() => PlayAdjacent(1);
 
+    /// <summary>播放模式的作用序列：播放列表非空时用播放列表，否则退回当前设备共享列表。</summary>
+    private IReadOnlyList<MediaItem> ActivePlaySource =>
+        PlaylistItems.Count > 0 ? PlaylistItems : MediaItems;
+
+    /// <summary>从作用序列里取可播放项，按当前模式决定下一条/上一条。</summary>
     private void PlayAdjacent(int direction)
     {
-        var playable = MediaItems.Where(item => item.IsPlayable).ToList();
+        var playable = ActivePlaySource.Where(item => item.IsPlayable).ToList();
         if (playable.Count == 0)
             return;
+
+        if (PlayMode == PlayMode.Shuffle)
+        {
+            PlayShuffle(playable);
+            return;
+        }
 
         var index = SelectedMedia is null ? 0 : playable.IndexOf(SelectedMedia);
         if (index < 0)
             index = 0;
-        PlayMediaCommand.Execute(playable[(index + direction + playable.Count) % playable.Count]);
+        var target = index + direction;
+
+        // 顺序模式：到边界停住，不绕回；单曲循环只影响自动播完，手动上下条仍按循环走
+        if (PlayMode == PlayMode.Sequential && (target < 0 || target >= playable.Count))
+        {
+            StatusText = direction > 0 ? "已是最后一条" : "已是第一条";
+            return;
+        }
+
+        PlayMediaCommand.Execute(playable[(target + playable.Count) % playable.Count]);
+    }
+
+    /// <summary>随机抽一条，尽量避开当前播放项。</summary>
+    private void PlayShuffle(IList<MediaItem> playable)
+    {
+        if (playable.Count == 0)
+            return;
+        if (playable.Count == 1)
+        {
+            PlayMediaCommand.Execute(playable[0]);
+            return;
+        }
+        var current = SelectedMedia is null ? -1 : playable.IndexOf(SelectedMedia);
+        var target = shuffleRandom.Next(playable.Count - 1);
+        if (target >= current)
+            target++; // 跳过当前项
+        PlayMediaCommand.Execute(playable[target]);
+    }
+
+    /// <summary>媒体自然播完：按模式切集/重播/停住。</summary>
+    private void HandlePlaybackEnded()
+    {
+        var playable = ActivePlaySource.Where(item => item.IsPlayable).ToList();
+        if (playable.Count == 0)
+            return;
+
+        if (PlayMode == PlayMode.SingleLoop && SelectedMedia is not null)
+        {
+            // 重播当前：重新设置同一媒体（PlaybackService.Play 会重建 Media 对象）
+            playbackService.Play(SelectedMedia);
+            StatusText = $"单曲循环：重播 {SelectedMedia.Name}";
+            return;
+        }
+
+        var index = SelectedMedia is null ? -1 : playable.IndexOf(SelectedMedia);
+        if (PlayMode == PlayMode.Shuffle)
+        {
+            PlayShuffle(playable);
+            return;
+        }
+
+        var next = index + 1;
+        if (next >= playable.Count)
+        {
+            if (PlayMode == PlayMode.ListLoop)
+                PlayMediaCommand.Execute(playable[0]);
+            else
+                StatusText = "顺序播放：已到列表末尾";
+            return;
+        }
+        PlayMediaCommand.Execute(playable[next]);
+    }
+
+    private void CyclePlayMode()
+    {
+        PlayMode = (PlayMode)(((int)PlayMode + 1) % 4);
+        settingsService.PlayMode = (int)PlayMode;
+        settingsService.Save();
+        StatusText = $"播放模式已切换：{PlayModeText}";
+    }
+
+    private void AddToPlaylist(MediaItem? item)
+    {
+        if (item is null || !item.IsPlayable)
+            return;
+        if (PlaylistItems.Any(p => string.Equals(p.Uri, item.Uri, StringComparison.OrdinalIgnoreCase)))
+        {
+            StatusText = $"播放列表中已有：{item.Name}";
+            return;
+        }
+        PlaylistItems.Add(item);
+        playlistService.Save(PlaylistItems);
+        StatusText = $"已加入播放列表：{item.Name}（共 {PlaylistItems.Count} 项）";
+    }
+
+    private void RemoveFromPlaylist(MediaItem? item)
+    {
+        if (item is null)
+            return;
+        PlaylistItems.Remove(item);
+        playlistService.Save(PlaylistItems);
+        StatusText = $"已从播放列表移除：{item.Name}";
+    }
+
+    private void ClearPlaylist()
+    {
+        PlaylistItems.Clear();
+        playlistService.Save(PlaylistItems);
+        StatusText = "播放列表已清空";
+    }
+
+    private void SavePlaylist()
+    {
+        playlistService.Save(PlaylistItems);
+        StatusText = $"播放列表已保存（{PlaylistItems.Count} 项）：{playlistService.FilePath}";
+    }
+
+    private void LoadPlaylist()
+    {
+        var items = playlistService.Load();
+        PlaylistItems.Clear();
+        foreach (var item in items)
+            PlaylistItems.Add(item);
+        StatusText = items.Count == 0
+            ? "没有已保存的播放列表"
+            : $"已加载播放列表（{PlaylistItems.Count} 项）";
     }
 
     private void ToggleFullscreen()

@@ -20,6 +20,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public event Action? StateChanged;
     public event Action<long, long>? TimeChanged;
+    public event Action? EndReached;
 
     private string libraryPath = string.Empty;
     private string decodeMode = "auto";
@@ -88,7 +89,11 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         mediaPlayer.Playing += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
-        mediaPlayer.EndReached += (_, _) => StateChanged?.Invoke();
+        mediaPlayer.EndReached += (_, _) =>
+        {
+            StateChanged?.Invoke();
+            EndReached?.Invoke();
+        };
     }
 
     private string[] BuildArgs()

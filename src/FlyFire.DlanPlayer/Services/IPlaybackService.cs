@@ -27,4 +27,6 @@ public interface IPlaybackService
     void ReleaseMedia();
     event Action? StateChanged;
     event Action<long, long>? TimeChanged;
+    /// <summary>当前媒体自然播放结束时触发（工作线程，订阅方需自行 Dispatcher）。</summary>
+    event Action? EndReached;
 }

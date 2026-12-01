@@ -30,5 +30,8 @@ public interface ISettingsService
     /// <summary>是否显示 Vosk 的临时识别结果（partial）。</summary>
     bool SubtitleShowPartial { get; set; }
 
+    /// <summary>播放模式枚举值：0=列表循环 1=顺序 2=单曲循环 3=随机。</summary>
+    int PlayMode { get; set; }
+
     void Save();
 }
