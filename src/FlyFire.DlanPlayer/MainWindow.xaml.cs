@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -20,6 +22,7 @@ public partial class MainWindow : Window
     private MainViewModel? viewModel;
     private bool seeking;
     private DispatcherTimer? seekRestoreTimer;
+    private Popup? themePopup;
     private WindowState previousWindowState = WindowState.Normal;
     private Rect previousWindowRect;
     private bool previousTopmost;
@@ -477,31 +480,56 @@ public partial class MainWindow : Window
         if (sender is not Button btn || viewModel is null)
             return;
 
-        var menu = new ContextMenu { PlacementTarget = btn, Background = new SolidColorBrush(Color.FromRgb(34, 34, 34)),
-                                     BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)) };
-        var names = viewModel.ThemeColorNames;
+        // 15 色纯色块，5 列 × 3 行，无文字说明（与预览一致）。
+        // 用 Popup 承载 UniformGrid，避开全局 MenuItem 样式（Separator 会崩、MenuItem 会加 16px 勾选列）。
         var hexes = viewModel.ThemeColorHexes;
-        for (var i = 0; i < names.Count && i < hexes.Count; i++)
+        var names = viewModel.ThemeColorNames;
+        var grid = new UniformGrid { Columns = 5, Margin = new Thickness(10) };
+        for (var i = 0; i < hexes.Count; i++)
         {
             var index = i;
             var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hexes[i]));
-            var item = new MenuItem
+            var selected = index == viewModel.SelectedThemeColorIndex;
+            var swatch = new Border
             {
-                IsCheckable = true,
-                IsChecked = index == viewModel.SelectedThemeColorIndex,
-                Foreground = new SolidColorBrush(Color.FromRgb(200, 200, 200))
+                Width = 26, Height = 26,
+                Margin = new Thickness(4),
+                CornerRadius = new CornerRadius(4),
+                Background = brush,
+                BorderBrush = new SolidColorBrush(selected ? Color.FromRgb(255, 255, 255) : Color.FromRgb(64, 64, 64)),
+                BorderThickness = new Thickness(selected ? 2 : 1),
+                Cursor = Cursors.Hand,
+                ToolTip = names[i]
             };
-            var icon = new Border { Width = 14, Height = 14, Background = brush,
-                                    CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 8, 0) };
-            var panel = new StackPanel { Orientation = Orientation.Horizontal };
-            panel.Children.Add(icon);
-            panel.Children.Add(new TextBlock { Text = names[i] });
-            item.Header = panel;
-            item.Click += (_, _) => viewModel.SetThemeColorCommand.Execute(index);
-            menu.Items.Add(item);
+            swatch.MouseLeftButtonUp += (_, _) =>
+            {
+                viewModel.SetThemeColorCommand.Execute(index);
+                if (themePopup is { IsOpen: true }) themePopup.IsOpen = false;
+            };
+            grid.Children.Add(swatch);
         }
-        btn.ContextMenu = menu;
-        menu.IsOpen = true;
+
+        var border = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(34, 34, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(60, 60, 60)),
+            BorderThickness = new Thickness(1),
+            Child = grid
+        };
+        if (themePopup is { IsOpen: true })
+        {
+            themePopup.IsOpen = false;
+            return;
+        }
+        themePopup = new Popup
+        {
+            PlacementTarget = btn,
+            Placement = PlacementMode.Bottom,
+            StaysOpen = false,
+            Child = border,
+            AllowsTransparency = true
+        };
+        themePopup.IsOpen = true;
     }
 
     private void HelpButton_Click(object sender, RoutedEventArgs e)

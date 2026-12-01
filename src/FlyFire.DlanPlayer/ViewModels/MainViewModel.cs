@@ -82,7 +82,7 @@ public sealed partial class MainViewModel : ObservableObject
         this.localizationService = localizationService;
         this.themeColorService = themeColorService;
 
-        // 外观：语言与主题色从设置恢复（订阅放在赋值前，确保首次切换也能刷新）
+        // 外观：主题色恢复；语言在构造函数末尾统一初始化（避免早期刷新访问尚未就绪的字段）
         localizationService.LanguageChanged += () =>
         {
             var dispatcher = Application.Current?.Dispatcher;
@@ -93,7 +93,6 @@ public sealed partial class MainViewModel : ObservableObject
         };
         themeColorService.Restore();
         SelectedThemeColorIndex = themeColorService.SelectedIndex;
-        SelectedLanguage = settingsService.Language; // 触发 OnSelectedLanguageChanged → ApplyLanguage
 
         GpuAdapters = gpuService.GetAdapters();
         selectedDecodeMode = NormalizeDecodeMode(settingsService.DecodeMode);
@@ -245,6 +244,12 @@ public sealed partial class MainViewModel : ObservableObject
         ClearPlaylistCommand = new RelayCommand(ClearPlaylist);
         OpenHelpCommand = new RelayCommand(() => HelpRequested?.Invoke());
         SetThemeColorCommand = new RelayCommand<int>(SetThemeColor);
+
+        // 语言初始化：SelectedLanguage 默认值与 settings.Language 默认值同为 "auto" 时，
+        // ObservableProperty 不会触发 OnSelectedLanguageChanged，必须显式 ApplyLanguage()
+        // 把文案注入 Application.Resources，否则 XAML 的 DynamicResource 全部取不到值（按钮文字空白）。
+        SelectedLanguage = settingsService.Language;
+        ApplyLanguage();
 
         SetScene(AppScene.Download);
         SetDefaultRightPanel();
