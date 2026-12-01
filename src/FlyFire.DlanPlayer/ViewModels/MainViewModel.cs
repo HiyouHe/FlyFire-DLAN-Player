@@ -44,9 +44,23 @@ public sealed partial class MainViewModel : ObservableObject
         this.cacheService = cacheService;
         this.subtitleService = subtitleService;
 
-        subtitleService.SubtitleChanged += text => SubtitleText = text;
+        subtitleService.SubtitleChanged += text =>
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                SubtitleText = text;
+            else
+                dispatcher.BeginInvoke(() => SubtitleText = text);
+        };
 
-        playbackService.StateChanged += () => IsPlaying = playbackService.IsPlaying;
+        playbackService.StateChanged += () =>
+        {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                IsPlaying = playbackService.IsPlaying;
+            else
+                dispatcher.BeginInvoke(() => IsPlaying = playbackService.IsPlaying);
+        };
         playbackService.TimeChanged += (time, length) =>
         {
             void Apply()

@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -27,10 +28,10 @@ public partial class MainWindow : Window
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
 
-    // VideoView 的 HwndHost 是原生子窗口且带 WS_EX_TRANSPARENT，WPF 与父窗口都可能收不到双击。
-    // 改用系统级低级鼠标钩子：无论鼠标消息投递给哪个 HWND，都能在画面区域识别双击。
+    // VideoView 的 HwndHost 是原生 "static" 子窗口，没有 CS_DBLCLKS 样式：
+    // 系统不会为它合成 WM_LBUTTONDBLCLK，所以只能监听 WM_LBUTTONDOWN 自行判定双击。
     private const int WH_MOUSE_LL = 14;
-    private const int WM_LBUTTONDBLCLK = 0x0203;
+    private const int WM_LBUTTONDOWN = 0x0201;
 
     private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -38,6 +39,11 @@ public partial class MainWindow : Window
     private IntPtr mouseHookHandle = IntPtr.Zero;
     private IntPtr mainWindowHandle = IntPtr.Zero;
     private DateTime lastVideoDoubleClick = DateTime.MinValue;
+    private DateTime lastMouseDownTime = DateTime.MinValue;
+    private int lastMouseDownX;
+    private int lastMouseDownY;
+    private const int DoubleClickIntervalMs = 400;
+    private const int DoubleClickDistancePx = 10;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseHookPoint { public int X; public int Y; }
@@ -64,11 +70,25 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(Point point);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct Point { public int X; public int Y; }
+    private struct Point
+    {
+        public int X;
+        public int Y;
+        public Point(int x, int y) { X = x; Y = y; }
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MinMaxInfo
@@ -131,19 +151,49 @@ public partial class MainWindow : Window
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDBLCLK)
+        if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDOWN)
         {
-            var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
-            var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
-            var center = CenterArea.TransformToAncestor(this)
-                .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
-            var foreground = GetForegroundWindow();
-            var hit = center.Contains(local);
-            LogDoubleClick($"DBLCLK scene={viewModel?.Scene} fg={foreground} main={mainWindowHandle} local={local} center={center} hit={hit}");
-            if (hit && viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen &&
-                mainWindowHandle != IntPtr.Zero && foreground == mainWindowHandle)
+            try
             {
-                ToggleFromVideoDoubleClick();
+                var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var now = DateTime.UtcNow;
+
+                // 诊断：确认每次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
+                var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
+                var cls = new StringBuilder(256);
+                GetClassName(hitWnd, cls, cls.Capacity);
+                GetWindowThreadProcessId(hitWnd, out var hitPid);
+                var selfPid = (uint)Environment.ProcessId;
+
+                var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
+                var center = CenterArea.TransformToAncestor(this)
+                    .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
+                var hitArea = center.Contains(local);
+                var foreground = GetForegroundWindow();
+
+                var isDouble =
+                    (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
+                    Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
+                    Math.Abs(data.Pt.Y - lastMouseDownY) <= DoubleClickDistancePx;
+                lastMouseDownTime = now;
+                lastMouseDownX = data.Pt.X;
+                lastMouseDownY = data.Pt.Y;
+
+                if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
+                {
+                    LogDoubleClick($"DOWN scene={viewModel.Scene} at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
+                                   $"wnd={hitWnd} cls={cls} pid={hitPid} self={hitPid == selfPid} " +
+                                   $"fg={foreground} main={mainWindowHandle} dbl={isDouble}");
+
+                    // 命中窗口属于本进程即可：static 子窗口点击时无法依赖 GetForegroundWindow
+                    // 一定等于主窗口句柄，用进程归属判定更稳。
+                    if (isDouble && hitArea && mainWindowHandle != IntPtr.Zero && hitPid == selfPid)
+                        ToggleFromVideoDoubleClick();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogDoubleClick($"HOOK-ERROR {ex.GetType().Name}: {ex.Message}");
             }
         }
 

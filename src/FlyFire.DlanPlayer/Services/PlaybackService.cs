@@ -69,7 +69,9 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             string.IsNullOrWhiteSpace(path))
             return;
 
-        ReleaseMedia(); // 先释放上一条，避免缓存与句柄堆积
+        // 不再在 UI 线程同步 Stop + Dispose：libVLC 的 Stop()/Dispose() 会等待解码线程退出，
+        // 网络流/大文件切换时可能长时间阻塞 UI；MediaPlayer.Media setter 自身会释放旧 Media，
+        // 无需手动 Dispose。直接换 Media 即可，让切换异步完成。
         mediaPlayer.Media = new Media(libVlc, new Uri(path));
         mediaPlayer.Play();
         StateChanged?.Invoke();
