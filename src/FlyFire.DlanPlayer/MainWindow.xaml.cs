@@ -45,6 +45,10 @@ public partial class MainWindow : Window
     private const int DoubleClickIntervalMs = 400;
     private const int DoubleClickDistancePx = 10;
 
+    // 单击播放/暂停：延迟略大于双击窗口，双击时取消、无第二击则执行暂停/继续
+    private DispatcherTimer? singleClickTimer;
+    private const int SingleClickDelayMs = 450;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseHookPoint { public int X; public int Y; }
 
@@ -126,6 +130,14 @@ public partial class MainWindow : Window
         DataContextChanged += MainWindow_DataContextChanged;
         Closed += MainWindow_Closed;
 
+        singleClickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SingleClickDelayMs) };
+        singleClickTimer.Tick += (_, _) =>
+        {
+            singleClickTimer.Stop();
+            if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
+                viewModel.PlayPauseCommand.Execute(null);
+        };
+
         // 全局鼠标钩子不依赖 HwndHost 的句柄创建时机，双击视频最可靠
         mouseHookProc = MouseHookCallback;
         var moduleName = Process.GetCurrentProcess().MainModule?.ModuleName;
@@ -187,8 +199,21 @@ public partial class MainWindow : Window
 
                     // 命中窗口属于本进程即可：static 子窗口点击时无法依赖 GetForegroundWindow
                     // 一定等于主窗口句柄，用进程归属判定更稳。
-                    if (isDouble && hitArea && mainWindowHandle != IntPtr.Zero && hitPid == selfPid)
-                        ToggleFromVideoDoubleClick();
+                    if (hitArea && mainWindowHandle != IntPtr.Zero && hitPid == selfPid)
+                    {
+                        if (isDouble)
+                        {
+                            // 双击：取消待执行的单击，切换全屏
+                            singleClickTimer?.Stop();
+                            ToggleFromVideoDoubleClick();
+                        }
+                        else
+                        {
+                            // 单击：延迟执行播放/暂停；若随后判定为双击会被上面取消
+                            singleClickTimer?.Stop();
+                            singleClickTimer?.Start();
+                        }
+                    }
                 }
             }
             catch (Exception ex)
@@ -419,13 +444,25 @@ public partial class MainWindow : Window
             viewModel?.SetRateCommand.Execute(rate);
     }
 
-    private void CastButton_Click(object sender, RoutedEventArgs e)
+    private async void CastButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || viewModel is null)
             return;
 
+        // 先给出占位提示，再做一次短窗口 SSDP 快速发现（约 3 秒），不阻塞 UI
         CastMenu.Items.Clear();
-        var targets = viewModel.Devices.Where(d => d.CanCast).ToList();
+        CastMenu.Items.Add(new MenuItem
+        {
+            Header = "正在发现可投屏设备…",
+            IsEnabled = false,
+            Foreground = new SolidColorBrush(Color.FromRgb(154, 154, 154))
+        });
+        CastMenu.PlacementTarget = btn;
+        CastMenu.IsOpen = true;
+
+        var targets = await viewModel.DiscoverCastDevicesAsync();
+
+        CastMenu.Items.Clear();
         if (targets.Count == 0)
         {
             CastMenu.Items.Add(new MenuItem
@@ -444,15 +481,24 @@ public partial class MainWindow : Window
                 CastMenu.Items.Add(item);
             }
         }
-
-        CastMenu.PlacementTarget = btn;
-        CastMenu.IsOpen = true;
     }
 
     private void MainWindow_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && viewModel?.IsFullscreen == true)
+        {
             viewModel.ToggleFullscreenCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        // 空格键播放 / 暂停：仅在播放或全屏场景生效，且焦点不在文本输入控件上
+        if (e.Key == Key.Space && viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen &&
+            e.OriginalSource is not TextBox and not Button and not CheckBox and not ComboBox)
+        {
+            viewModel.PlayPauseCommand.Execute(null);
+            e.Handled = true;
+        }
     }
 
     private void SeekSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)

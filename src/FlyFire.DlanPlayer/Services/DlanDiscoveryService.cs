@@ -19,7 +19,7 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
 {
     private const string MulticastAddress = "239.255.255.250";
     private const int MulticastPort = 1900;
-    private static readonly TimeSpan SearchWindow = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan DefaultSearchWindow = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ResendInterval = TimeSpan.FromSeconds(3);
     private static readonly string[] SearchTargets =
     [
@@ -28,7 +28,11 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         "ssdp:all"
     ];
 
-    public async Task<IReadOnlyList<DlanDevice>> DiscoverAsync(CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<DlanDevice>> DiscoverAsync(CancellationToken cancellationToken = default) =>
+        DiscoverAsync(DefaultSearchWindow, cancellationToken);
+
+    public async Task<IReadOnlyList<DlanDevice>> DiscoverAsync(
+        TimeSpan searchWindow, CancellationToken cancellationToken = default)
     {
         var found = new Dictionary<string, DlanDevice>(StringComparer.OrdinalIgnoreCase);
         var multicastEndPoint = new IPEndPoint(IPAddress.Parse(MulticastAddress), MulticastPort);
@@ -104,7 +108,7 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         {
             Timeout = TimeSpan.FromSeconds(4)
         };
-        var deadline = DateTime.UtcNow + SearchWindow;
+        var deadline = DateTime.UtcNow + searchWindow;
 
         while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)
         {

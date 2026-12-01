@@ -18,6 +18,9 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly ICastService castService;
     private readonly ICacheService cacheService;
     private readonly ISubtitleService subtitleService;
+    private readonly ISettingsService settingsService;
+    private readonly IGpuService gpuService;
+    private readonly ILocalMediaShareService localMediaShare;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
 
@@ -33,7 +36,10 @@ public sealed partial class MainViewModel : ObservableObject
         IFileDialogService fileDialogService,
         ICastService castService,
         ICacheService cacheService,
-        ISubtitleService subtitleService)
+        ISubtitleService subtitleService,
+        ISettingsService settingsService,
+        IGpuService gpuService,
+        ILocalMediaShareService localMediaShare)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
@@ -43,6 +49,17 @@ public sealed partial class MainViewModel : ObservableObject
         this.castService = castService;
         this.cacheService = cacheService;
         this.subtitleService = subtitleService;
+        this.settingsService = settingsService;
+        this.gpuService = gpuService;
+        this.localMediaShare = localMediaShare;
+
+        GpuAdapters = gpuService.GetAdapters();
+        selectedDecodeMode = NormalizeDecodeMode(settingsService.DecodeMode);
+        selectedGpuIndex = settingsService.GpuAdapterIndex;
+        // 若保存的索引越界，回退到自动
+        if (selectedGpuIndex < -1 || selectedGpuIndex >= GpuAdapters.Count)
+            selectedGpuIndex = -1;
+        selectedGpuComboIndex = selectedGpuIndex + 1;
 
         subtitleService.SubtitleChanged += text =>
         {
@@ -116,6 +133,7 @@ public sealed partial class MainViewModel : ObservableObject
         CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync);
         ClearCacheCommand = new RelayCommand(ClearCache);
         RefreshCacheSizeCommand = new RelayCommand(RefreshCacheSize);
+        ApplyDecodeSettingsCommand = new RelayCommand(ApplyDecodeSettings);
 
         SetScene(AppScene.Download);
     }
@@ -162,6 +180,17 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string cacheSizeText = "0 MB";
     [ObservableProperty] private bool isQueuePanelOpen;
     [ObservableProperty] private string castStatusText = string.Empty;
+
+    // 解码设置
+    public IReadOnlyList<string> DecodeModes { get; } = ["auto", "d3d11va", "dxva2", "none"];
+    public IReadOnlyList<GpuOption> GpuAdapters { get; }
+    [ObservableProperty] private string selectedDecodeMode = "auto";
+    [ObservableProperty] private int selectedGpuIndex = -1;
+    // 显卡下拉框的 UI 索引：0=自动，1..N 对应 DXGI 适配器索引 0..N-1
+    [ObservableProperty] private int selectedGpuComboIndex;
+    [ObservableProperty] private string decodeInfoText = "解码：自动";
+
+    partial void OnSelectedGpuComboIndexChanged(int value) => SelectedGpuIndex = value - 1;
 
     public string VersionText => AppVersion.Display;
     public IPlaybackService PlaybackService => playbackService;
@@ -222,6 +251,7 @@ public sealed partial class MainViewModel : ObservableObject
     public IAsyncRelayCommand<DlanDevice> CastToDeviceCommand { get; }
     public IRelayCommand ClearCacheCommand { get; }
     public IRelayCommand RefreshCacheSizeCommand { get; }
+    public IRelayCommand ApplyDecodeSettingsCommand { get; }
 
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
@@ -271,9 +301,11 @@ public sealed partial class MainViewModel : ObservableObject
         IsRuntimeReady = true;
         var libraryDirectory = Path.GetDirectoryName(status.LibraryPath);
         playbackService.Initialize(
-            string.IsNullOrWhiteSpace(libraryDirectory) ? status.Directory : libraryDirectory);
+            string.IsNullOrWhiteSpace(libraryDirectory) ? status.Directory : libraryDirectory,
+            SelectedDecodeMode, SelectedGpuIndex);
         PlaybackReady?.Invoke();
         Volume = playbackService.Volume;
+        RefreshDecodeInfo();
 
         SetScene(AppScene.Welcome);
         RefreshCacheSize();
@@ -498,6 +530,59 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OpenSettings() => SettingsRequested?.Invoke();
 
+    /// <summary>保存并立即重建播放内核，让解码模式/显卡选择马上生效。</summary>
+    private void ApplyDecodeSettings()
+    {
+        var mode = NormalizeDecodeMode(SelectedDecodeMode);
+        SelectedDecodeMode = mode;
+        settingsService.DecodeMode = mode;
+        settingsService.GpuAdapterIndex = SelectedGpuIndex;
+        settingsService.Save();
+
+        if (!IsRuntimeReady)
+        {
+            StatusText = "解码设置已保存，播放组件就绪后生效";
+            RefreshDecodeInfo();
+            return;
+        }
+
+        // 停止当前播放并重建内核后立即恢复播放状态（VideoView 通过 PlaybackReady 重新挂载）
+        var wasPlaying = SelectedMedia is not null && IsPlaying;
+        var resumeMedia = SelectedMedia;
+        playbackService.Stop();
+        playbackService.Initialize(RuntimePath, mode, SelectedGpuIndex);
+        PlaybackReady?.Invoke();
+        RefreshDecodeInfo();
+
+        if (wasPlaying && resumeMedia is not null)
+        {
+            playbackService.Play(resumeMedia);
+            StatusText = $"解码器已切换并继续播放：{DecodeInfoText}";
+        }
+        else
+        {
+            StatusText = $"解码设置已生效：{DecodeInfoText}";
+        }
+    }
+
+    private void RefreshDecodeInfo()
+    {
+        var modeLabel = SelectedDecodeMode switch
+        {
+            "d3d11va" => "D3D11VA 硬解",
+            "dxva2" => "DXVA2 硬解",
+            "none" => "软件解码",
+            _ => "自动"
+        };
+        var gpuLabel = SelectedGpuIndex >= 0 && SelectedGpuIndex < GpuAdapters.Count
+            ? GpuAdapters[SelectedGpuIndex].Name
+            : "自动";
+        DecodeInfoText = $"解码：{modeLabel} · 显卡：{gpuLabel}";
+    }
+
+    private static string NormalizeDecodeMode(string? mode) =>
+        mode?.ToLowerInvariant() is "d3d11va" or "dxva2" or "none" ? mode.ToLowerInvariant() : "auto";
+
     private void SetRate(float rate)
     {
         playbackService.Rate = rate;
@@ -561,6 +646,33 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = "队列已清空";
     }
 
+    /// <summary>点投屏按钮时快速发现可投屏设备：短窗口 SSDP，合并进设备列表后返回可投屏集合。</summary>
+    public async Task<IReadOnlyList<DlanDevice>> DiscoverCastDevicesAsync()
+    {
+        try
+        {
+            var found = await discoveryService.DiscoverAsync(TimeSpan.FromSeconds(3));
+            foreach (var device in found)
+            {
+                var existing = Devices.FirstOrDefault(d =>
+                    string.Equals(d.Usn, device.Usn, StringComparison.OrdinalIgnoreCase));
+                if (existing is null)
+                    Devices.Add(device);
+                else if (!existing.CanCast && device.CanCast)
+                {
+                    // 原设备未识别出投屏服务，用新发现的结果替换
+                    var index = Devices.IndexOf(existing);
+                    Devices[index] = device;
+                }
+            }
+            return Devices.Where(d => d.CanCast).ToList();
+        }
+        catch
+        {
+            return Devices.Where(d => d.CanCast).ToList();
+        }
+    }
+
     private async Task CastToDeviceAsync(DlanDevice? device)
     {
         if (device is null || !device.CanCast)
@@ -578,17 +690,53 @@ public sealed partial class MainViewModel : ObservableObject
 
         StatusText = $"正在投屏到 {device.Name}…";
         CastStatusText = StatusText;
+        string? sharedUrl = null;
         try
         {
-            await castService.CastAsync(device, SelectedMedia);
-            CastStatusText = $"已投屏到 {device.Name}";
+            var mediaToCast = SelectedMedia;
+            // 本地文件：先通过局域网 HTTP 分享，把本地路径换成渲染器可拉取的网络地址
+            if (IsLocalFile(SelectedMedia))
+            {
+                sharedUrl = localMediaShare.ShareFile(SelectedMedia.Uri, device.IpAddress);
+                if (string.IsNullOrWhiteSpace(sharedUrl))
+                    throw new InvalidOperationException("无法分享本地文件（文件路径无效或无可用局域网地址）");
+
+                mediaToCast = new MediaItem
+                {
+                    Name = SelectedMedia.Name,
+                    Uri = sharedUrl,
+                    ObjectId = SelectedMedia.ObjectId,
+                    ParentId = SelectedMedia.ParentId,
+                    Source = "本地分享",
+                    Meta = SelectedMedia.Meta
+                };
+            }
+
+            await castService.CastAsync(device, mediaToCast);
+            CastStatusText = $"已投屏到 {device.Name}" +
+                (sharedUrl is null ? string.Empty : "（本地文件已通过局域网分享）");
             StatusText = CastStatusText;
         }
         catch (Exception ex)
         {
+            if (sharedUrl is not null)
+                localMediaShare.Release(sharedUrl);
             CastStatusText = $"投屏失败：{ex.Message}";
             StatusText = CastStatusText;
         }
+    }
+
+    private static bool IsLocalFile(MediaItem item)
+    {
+        var uri = item.Uri;
+        if (string.IsNullOrWhiteSpace(uri))
+            return false;
+        if (uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            uri.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase))
+            return false;
+        // 本地绝对路径或未带协议的网络地址均视为本地文件
+        return !uri.Contains("://", StringComparison.Ordinal);
     }
 
     private void ClearCache()

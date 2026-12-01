@@ -2,7 +2,7 @@
 
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
-- 版本：**0.0.12**（未经许可不得升级到 1.0.0）
+- 版本：**0.0.13**（未经许可不得升级到 1.0.0）
 - 许可证：**GPLv3**（见 `LICENSE`）
 - 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
 
@@ -62,12 +62,21 @@ New-NetFirewallRule -DisplayName "FlyFire - 允许访问局域网设备 (192.168
   -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress 192.168.0.0/16 -Profile Any
 ```
 
+投屏**本地文件**时，程序会在随机高位端口启动一个局域网 HTTP 分享服务，把本地文件暴露给渲染器拉取。若系统防火墙拦截，需额外放行入站 TCP（首次投屏本地文件时如失败可加此规则）：
+
+```powershell
+New-NetFirewallRule -DisplayName "FlyFire - 本地文件投屏 HTTP 分享" `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 49152-65535 -RemoteAddress 192.168.0.0/16 -Profile Private
+```
+
+**投屏说明**：点「投屏」按钮会先做一次约 3 秒的快速发现再列出可投屏设备；需先选中媒体，本地文件会自动转为局域网 HTTP 地址推送（渲染器须能访问本机）。
+
 ## 发布
 
 按版本号发布运行包，不交付单一 exe。每个版本发布到独立目录 `publish/<版本号>/`，历史版本不会被覆盖：
 
 ```bash
-# 不带参数：读取 csproj 中的 <Version>（当前 0.0.12）
+# 不带参数：读取 csproj 中的 <Version>（当前 0.0.13）
 bash build/publish.sh
 
 # 指定版本号发布

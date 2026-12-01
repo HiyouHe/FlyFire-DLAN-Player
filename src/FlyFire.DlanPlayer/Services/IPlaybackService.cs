@@ -7,7 +7,8 @@ public interface IPlaybackService
 {
     bool IsInitialized { get; }
     MediaPlayer? MediaPlayer { get; }
-    void Initialize(string libraryPath);
+    void Initialize(string libraryPath, string decodeMode = "auto", int gpuAdapterIndex = -1);
+    string DecodeInfo { get; }
     void Play(MediaItem item);
     void PlayFile(string path);
     void PlayPause();

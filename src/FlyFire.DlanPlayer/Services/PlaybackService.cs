@@ -21,10 +21,23 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     public event Action? StateChanged;
     public event Action<long, long>? TimeChanged;
 
-    public void Initialize(string libraryPath)
+    private string libraryPath = string.Empty;
+    private string decodeMode = "auto";
+    private int gpuAdapterIndex = -1;
+    private string[] currentArgs = [];
+
+    /// <summary>当前生效的解码参数描述，供界面显示。</summary>
+    public string DecodeInfo => $"avcodec-hw={decodeMode}" +
+        (gpuAdapterIndex >= 0 ? $" · adapter={gpuAdapterIndex}" : " · adapter=自动");
+
+    public void Initialize(string libraryPath, string decodeMode = "auto", int gpuAdapterIndex = -1)
     {
-        if (mediaPlayer is not null || string.IsNullOrWhiteSpace(libraryPath))
+        if (string.IsNullOrWhiteSpace(libraryPath))
             return;
+
+        this.libraryPath = libraryPath;
+        this.decodeMode = string.IsNullOrWhiteSpace(decodeMode) ? "auto" : decodeMode;
+        this.gpuAdapterIndex = gpuAdapterIndex;
 
         lock (CoreLock)
         {
@@ -35,7 +48,33 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             }
         }
 
-        libVlc = new LibVLC("--no-video-title-show", "--no-qt-privacy-ask");
+        // 已初始化时：解码参数未变则跳过，变了则重建内核后立即生效
+        if (mediaPlayer is not null)
+        {
+            var args = BuildArgs();
+            if (args.SequenceEqual(currentArgs))
+                return;
+            RebuildCore();
+            return;
+        }
+
+        BuildCore();
+    }
+
+    /// <summary>按当前设置重建 LibVLC + MediaPlayer（切换解码器/显卡后立即生效）。</summary>
+    private void RebuildCore()
+    {
+        mediaPlayer?.Dispose();
+        libVlc?.Dispose();
+        mediaPlayer = null;
+        libVlc = null;
+        BuildCore();
+    }
+
+    private void BuildCore()
+    {
+        currentArgs = BuildArgs();
+        libVlc = new LibVLC(currentArgs);
         mediaPlayer = new MediaPlayer(libVlc)
         {
             Volume = volume
@@ -50,6 +89,37 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
         mediaPlayer.EndReached += (_, _) => StateChanged?.Invoke();
+    }
+
+    private string[] BuildArgs()
+    {
+        var args = new List<string> { "--no-video-title-show", "--no-qt-privacy-ask" };
+
+        // 硬解后端：auto(让 libVLC 自选) / d3d11va / dxva2 / none(纯软解)
+        switch (decodeMode.ToLowerInvariant())
+        {
+            case "d3d11va":
+                args.Add("--avcodec-hw=d3d11va");
+                break;
+            case "dxva2":
+                args.Add("--avcodec-hw=dxva2");
+                break;
+            case "none":
+                args.Add("--avcodec-hw=none");
+                break;
+            default:
+                args.Add("--avcodec-hw=any");
+                break;
+        }
+
+        // 显卡适配器：仅 D3D11 输出路径支持，指定时同时锁定 vout 为 direct3d11
+        if (gpuAdapterIndex >= 0)
+        {
+            args.Add("--vout=direct3d11");
+            args.Add($"--direct3d11-adapter={gpuAdapterIndex}");
+        }
+
+        return args.ToArray();
     }
 
     public void Play(MediaItem item)

@@ -38,7 +38,7 @@
         </Grid.RowDefinitions>
 
         <Border Grid.Row="0" Height="34" Background="#171717"
-                BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,0,1"
+                BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0"
                 MouseLeftButtonDown="TitleBar_MouseLeftButtonDown"
                 Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
             <Grid Margin="12,0">
@@ -59,35 +59,7 @@
             </Grid>
         </Border>
 
-        <Menu Grid.Row="1" Height="30" Background="Transparent" Margin="10,0,0,0"
-              Foreground="#C8C8C8" FontSize="12"
-              Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
-            <MenuItem Header="文件">
-                <MenuItem Header="打开本地文件" Command="{Binding OpenLocalFileCommand}"/>
-            </MenuItem>
-            <MenuItem Header="播放">
-                <MenuItem Header="播放 / 暂停" Command="{Binding PlayPauseCommand}"/>
-                <MenuItem Header="停止" Command="{Binding StopCommand}"/>
-            </MenuItem>
-            <MenuItem Header="视图">
-                <MenuItem Header="全屏" Command="{Binding ToggleFullscreenCommand}"/>
-            </MenuItem>
-            <MenuItem Header="设备">
-                <MenuItem Header="刷新设备" Command="{Binding RefreshDevicesCommand}"/>
-            </MenuItem>
-            <MenuItem Header="字幕">
-                <MenuItem Header="AI 字幕（实时识别）" Command="{Binding ToggleSubtitleCommand}"
-                          IsCheckable="True" IsChecked="{Binding IsSubtitleOn, Mode=OneWay}"/>
-            </MenuItem>
-            <MenuItem Header="工具">
-                <MenuItem Header="设置" Command="{Binding OpenSettingsCommand}"/>
-                <MenuItem Header="播放队列" Command="{Binding ToggleQueueCommand}" IsCheckable="True"
-                          IsChecked="{Binding IsQueuePanelOpen, Mode=OneWay}"/>
-            </MenuItem>
-            <MenuItem Header="帮助">
-                <MenuItem Header="关于 FlyFire" Command="{Binding OpenAboutCommand}"/>
-            </MenuItem>
-        </Menu>
+        <!-- 菜单栏已移除：功能入口统一保留在工具栏与底部控制条；关于功能移到工具栏「帮助」按钮 -->
 
         <Border Grid.Row="2" Height="40" Background="#1C1C1C"
                 BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,0,1"
@@ -104,6 +76,7 @@
                 <Button Style="{StaticResource ToolButton}" Content="队列" Command="{Binding ToggleQueueCommand}"
                         ToolTip="显示/隐藏播放队列"/>
                 <Button Style="{StaticResource ToolButton}" Content="设置" Command="{Binding OpenSettingsCommand}"/>
+                <Button Style="{StaticResource ToolButton}" Content="帮助" Command="{Binding OpenAboutCommand}"/>
             </StackPanel>
         </Border>
 
@@ -296,7 +269,7 @@
                                        HorizontalAlignment="Center" FontSize="12" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock Text="双击画面进入全屏 · 再双击或 Esc 还原"
+                    <TextBlock Text="单击暂停/继续 · 双击全屏 · 空格播放暂停 · Esc 还原"
                                Foreground="#666666" FontSize="11" HorizontalAlignment="Right"
                                VerticalAlignment="Top" Margin="0,14,16,0"
                                Visibility="{Binding IsSubtitleOn, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
@@ -502,7 +475,7 @@
                 Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
                 <TextBlock Text="{Binding StatusText}" Margin="0,0,24,0"/>
-                <TextBlock Text="解码：libVLC 运行时" Margin="0,0,24,0"/>
+                <TextBlock Text="{Binding DecodeInfoText}" Margin="0,0,24,0"/>
                 <TextBlock Text="AI 字幕：未启用" Margin="0,0,24,0"/>
                 <TextBlock Text="播放内核：libVLC 运行时"/>
                 <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="24,0,0,0" Foreground="#6A6A6A"/>

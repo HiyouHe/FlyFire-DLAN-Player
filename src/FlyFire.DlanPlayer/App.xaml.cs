@@ -35,6 +35,9 @@ public partial class App : Application
         collection.AddSingleton<ICastService, CastService>();
         collection.AddSingleton<ICacheService, CacheService>();
         collection.AddSingleton<ISubtitleService, SubtitleService>();
+        collection.AddSingleton<ISettingsService, SettingsService>();
+        collection.AddSingleton<IGpuService, GpuService>();
+        collection.AddSingleton<ILocalMediaShareService, LocalMediaShareService>();
         collection.AddSingleton<MainViewModel>();
 
         services = collection.BuildServiceProvider();
@@ -83,6 +86,8 @@ public partial class App : Application
                 playback.Dispose();
             if (services.GetService<ISubtitleService>() is IDisposable subtitle)
                 subtitle.Dispose();
+            if (services.GetService<ILocalMediaShareService>() is IDisposable share)
+                share.Dispose();
             services.Dispose();
         }
 

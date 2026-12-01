@@ -38,12 +38,61 @@
             </Border>
 
             <TabControl Grid.Row="1" Margin="16,12,16,0">
-                <TabItem Header="播放">
-                    <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
-                        <CheckBox Content="默认全屏播放（保留入口）" Margin="0,0,0,10"/>
-                        <CheckBox Content="记住播放进度（保留入口）" Margin="0,0,0,10"/>
-                        <CheckBox Content="硬件解码（保留入口）" IsChecked="True"/>
-                    </StackPanel>
+                <TabItem Header="播放与解码">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
+                            <TextBlock Text="解码模式" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="DecodeModeCombo" Margin="0,0,0,4"
+                                      ItemsSource="{Binding DecodeModes}"
+                                      SelectedItem="{Binding SelectedDecodeMode, Mode=TwoWay}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock>
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{Binding}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding}" Value="auto">
+                                                            <Setter Property="Text" Value="自动（推荐）"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding}" Value="d3d11va">
+                                                            <Setter Property="Text" Value="硬件解码 D3D11VA"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding}" Value="dxva2">
+                                                            <Setter Property="Text" Value="硬件解码 DXVA2"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding}" Value="none">
+                                                            <Setter Property="Text" Value="软件解码"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="自动由 libVLC 选择；软解兼容性最好，硬解占用更低。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="显卡 / 解码器" Foreground="{StaticResource AccentBrush}"
+                                       Margin="0,0,0,6" FontWeight="SemiBold"/>
+                            <ComboBox x:Name="GpuCombo" Margin="0,0,0,4"
+                                      SelectedIndex="{Binding SelectedGpuComboIndex, Mode=TwoWay}">
+                                <ComboBoxItem Content="自动（由系统选择）"/>
+                            </ComboBox>
+                            <TextBlock Text="多显卡时可选具体适配器；通过 libVLC 的 direct3d11-adapter 生效，仅硬件解码路径有意义。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="{Binding DecodeInfoText}" Foreground="{StaticResource SuccessBrush}"
+                                       TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <Button Style="{StaticResource PrimaryToolButton}" Content="应用解码设置"
+                                    Command="{Binding ApplyDecodeSettingsCommand}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="应用后会重建播放内核并立即生效；若正在播放会自动续播。"
+                                       FontSize="11" Foreground="#7A7A7A" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
                 <TabItem Header="网络">
                     <StackPanel Margin="12" TextBlock.Foreground="{StaticResource Text2Brush}">
