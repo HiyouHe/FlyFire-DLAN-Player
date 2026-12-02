@@ -145,3 +145,15 @@ bash build/publish.sh 0.0.1 --force
 
 - libVLC 运行时（内含 FFmpeg 解码）：LGPL/GPL 插件按 GPLv3 整体履行义务
 - LibVLCSharp / CommunityToolkit.Mvvm / Microsoft.Extensions.DependencyInjection
+
+## 许可证
+
+Copyright (C) 2026 HiyouHe
+
+本项目以 **GNU General Public License v3.0** 发布，全文见 [`LICENSE`](LICENSE)。
+
+你可以自由运行、学习、修改和再分发本程序；但修改后的衍生作品必须以同样的 GPLv3 许可开源，并向接收者提供完整源码。商业使用同样被允许，只需遵守上述条款。
+
+- 源码仓库：<https://github.com/HiyouHe/FlyFire-DLAN-Player>
+- 问题反馈：<https://github.com/HiyouHe/FlyFire-DLAN-Player/issues>
+- 程序不自带播放内核：首次启动会联网下载 libVLC 运行时（多源并发 + SHA256 校验），因此分发安装包不承担 libVLC 的再分发义务
