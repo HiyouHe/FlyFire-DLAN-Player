@@ -43,12 +43,26 @@ public partial class App : Application
         collection.AddSingleton<IMediaSliceService, MediaSliceService>();
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
         collection.AddSingleton<IPlaylistService, PlaylistService>();
+        collection.AddSingleton<IPlaybackHistoryService, PlaybackHistoryService>();
+        collection.AddSingleton<ISecondarySubtitleService, SecondarySubtitleService>();
+        collection.AddSingleton<IFileAssociationService, FileAssociationService>();
         collection.AddSingleton<ILocalizationService, LocalizationService>();
         collection.AddSingleton<IHtmlPageService, HtmlPageService>();
         collection.AddSingleton<ThemeColorService>();
         collection.AddSingleton<MainViewModel>();
 
         services = collection.BuildServiceProvider();
+
+        // 每次启动登记一次「打开方式」候选：只写 HKCU，不动用户现有默认程序；
+        // 是否抢占双击默认值由设置页「文件关联」里的按钮决定。
+        try
+        {
+            services.GetRequiredService<IFileAssociationService>().Register();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"文件关联登记失败（不影响播放）：{ex.Message}");
+        }
 
         var main = services.GetRequiredService<MainViewModel>();
         main.SettingsRequested += () =>
@@ -95,6 +109,17 @@ public partial class App : Application
             MainWindow.Activate();
         };
         activateTimer.Start();
+
+        // 双击媒体文件时 Windows 会把路径作为第一个参数传进来；libVLC 可能还在下载，
+        // 这里先交给 VM 排队，内核就绪后自动开播（VM 内部处理等待）。
+        var openPath = e.Args.FirstOrDefault(File.Exists);
+        if (!string.IsNullOrWhiteSpace(openPath))
+        {
+            var dispatcher = MainWindow.Dispatcher;
+            dispatcher.BeginInvoke(
+                new Action(async () => await main.OpenPathAsync(openPath)),
+                DispatcherPriority.Background);
+        }
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -150,6 +175,8 @@ public partial class App : Application
     {
         if (services is not null)
         {
+            // 退出前把断点强制落盘，避免异常关机时丢进度
+            services.GetService<IPlaybackHistoryService>()?.Flush();
             if (services.GetService<IPlaybackService>() is IDisposable playback)
                 playback.Dispose();
             if (services.GetService<ISubtitleService>() is IDisposable subtitle)

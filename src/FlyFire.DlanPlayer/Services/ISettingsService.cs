@@ -39,5 +39,17 @@ public interface ISettingsService
     /// <summary>界面语言代码；auto=跟随系统。</summary>
     string Language { get; set; }
 
+    /// <summary>是否从上次停下的位置续播（默认开启）。</summary>
+    bool ResumePlayback { get; set; }
+
+    /// <summary>是否启用均衡器。</summary>
+    bool EqEnabled { get; set; }
+
+    /// <summary>均衡器预设索引（0=平坦 1=流行 2=摇滚 3=古典 4=人声 5=低音）。</summary>
+    int EqPreset { get; set; }
+
+    /// <summary>是否启用音量标准化（压制片源间的音量差）。</summary>
+    bool VolumeNormalize { get; set; }
+
     void Save();
 }

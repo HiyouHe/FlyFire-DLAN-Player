@@ -9,6 +9,11 @@ publish/
 *.pdb
 *.cache
 
+# 安装包产物与随包依赖安装器（体积大，由 build-installer.ps1 按需下载）
+dist/
+installer/redist/
+installer/redist-test/*.exe
+
 # Visual Studio / Rider
 .vs/
 .vscode/

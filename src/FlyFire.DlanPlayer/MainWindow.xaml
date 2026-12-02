@@ -127,6 +127,8 @@
                             ToolTip="{DynamicResource TipAddToPlaylist}"/>
                     <Button Style="{StaticResource ToolButton}" Content="{DynamicResource Playlist}" Command="{Binding ToggleQueueCommand}"
                             ToolTip="{DynamicResource TipTogglePlaylist}"/>
+                    <Button Style="{StaticResource ToolButton}" Content="{DynamicResource ContinueWatching}" Command="{Binding ToggleHistoryCommand}"
+                            ToolTip="{DynamicResource TipToggleHistory}"/>
                     <Button Style="{StaticResource ToolButton}" Content="{DynamicResource Settings}" Command="{Binding OpenSettingsCommand}"/>
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -379,6 +381,17 @@
                                    TextAlignment="Center" FontSize="{Binding SubtitleFontSize}" Foreground="#FFFFFF"
                                    HorizontalAlignment="Center"/>
                     </Border>
+                    <!-- 第二条字幕叠加层：与上方的 AI 字幕互不影响，可同时显示，用于双语对照 -->
+                    <TextBlock Text="{Binding SecondarySubtitleText}" TextWrapping="Wrap"
+                               TextAlignment="Center" Foreground="#FFE082"
+                               FontSize="{Binding SubtitleFontSize}"
+                               MaxWidth="1400" Padding="24,4"
+                               HorizontalAlignment="Center" VerticalAlignment="Top" Margin="20,24,20,0"
+                               Visibility="{Binding IsSecondarySubtitleOn, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock.Effect>
+                            <DropShadowEffect Color="Black" BlurRadius="8" ShadowDepth="1" Opacity="0.9"/>
+                        </TextBlock.Effect>
+                    </TextBlock>
                 </Grid>
 
             </Grid>
@@ -390,17 +403,13 @@
                     <Border DockPanel.Dock="Top" Height="38" BorderBrush="{StaticResource BorderBrushKey}"
                             BorderThickness="0,0,0,1">
                         <Grid Margin="12,0">
-                            <TextBlock Text="{Binding SharePathText}" Foreground="{DynamicResource AccentBrush}"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
-                            <TextBlock Text="{DynamicResource Playlist}" Foreground="{DynamicResource AccentBrush}"
-                                       VerticalAlignment="Center"
-                                       Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}"/>
+                            <TextBlock Text="{Binding RightPanelTitle}" Foreground="{DynamicResource AccentBrush}"
+                                       VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
                     <Grid>
                         <!-- 共享列表（默认） -->
-                        <Grid Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
+                        <Grid Visibility="{Binding IsSharePanelVisible, Converter={StaticResource BoolToVisibility}}">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl ItemsSource="{Binding MediaItems}" Margin="0,4,0,0">
                                 <ItemsControl.ItemTemplate>
@@ -513,6 +522,66 @@
                                 </Grid>
                             </ScrollViewer>
                         </Grid>
+
+                        <!-- 继续观看（点「继续观看」按钮切换）：最近 20 条断点，点条目直接续播，× 只删记录 -->
+                        <Grid Visibility="{Binding IsHistoryPanelOpen, Converter={StaticResource BoolToVisibility}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="10,8">
+                                <Button Style="{StaticResource ToolButton}" HorizontalAlignment="Left"
+                                        Content="{Binding ClearHistoryText}" Padding="6,2"
+                                        ToolTip="{DynamicResource TipToggleHistory}"
+                                        Command="{Binding ClearHistoryCommand}"/>
+                                <TextBlock Text="{Binding HistoryCountText}" HorizontalAlignment="Right"
+                                           VerticalAlignment="Center" Foreground="{StaticResource Text2Brush}"
+                                           FontSize="11"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <Grid>
+                                    <ItemsControl ItemsSource="{Binding ContinueWatchingItems}" Margin="0,4,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Padding="10,8" BorderBrush="#333333" BorderThickness="0,0,0,1">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Button Grid.Column="0" Style="{StaticResource MediaCardButton}" Padding="4"
+                                                                Command="{Binding DataContext.ResumeFromHistoryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <StackPanel Margin="4,0" HorizontalAlignment="Stretch">
+                                                                <TextBlock Text="{Binding Name}" Foreground="{StaticResource TextBrush}"
+                                                                           TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding Meta}" Foreground="{StaticResource Text2Brush}"
+                                                                           FontSize="11" Margin="0,3,0,5"
+                                                                           TextTrimming="CharacterEllipsis"/>
+                                                                <ProgressBar Height="3" Minimum="0" Maximum="100"
+                                                                             Value="{Binding ProgressPercent, Mode=OneWay}"
+                                                                             Foreground="{DynamicResource AccentBrush}"
+                                                                             Background="#333333" BorderThickness="0"/>
+                                                            </StackPanel>
+                                                        </Button>
+                                                        <Button Grid.Column="1" Style="{StaticResource AccentToolButton}"
+                                                                Content="×" Padding="6,2" VerticalAlignment="Top"
+                                                                ToolTip="{DynamicResource ClearAll}"
+                                                                Command="{Binding DataContext.RemoveHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{DynamicResource HistoryEmpty}"
+                                               Foreground="{StaticResource Text2Brush}" FontSize="12"
+                                               TextWrapping="Wrap" Margin="18,20" HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding IsHistoryEmpty, Converter={StaticResource BoolToVisibility}}"/>
+                                </Grid>
+                            </ScrollViewer>
+                        </Grid>
                     </Grid>
                 </DockPanel>
             </Border>
@@ -619,6 +688,13 @@
                     </Button>
                     <Button Style="{StaticResource AccentChipButton}" Content="{DynamicResource TabSubtitle}" Margin="8,0,0,0"
                             Command="{Binding ToggleSubtitleCommand}" ToolTip="{Binding SubtitleStatus}"/>
+                    <!-- 字幕菜单：外挂字幕 / 字幕轨 / 延迟微调 / 第二条字幕 -->
+                    <Button Style="{StaticResource ChipButton}" Content="{DynamicResource SubtitleMenu}" Margin="8,0,0,0"
+                            Click="SubtitleButton_Click" ToolTip="{DynamicResource SubtitleMenu}">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="SubtitleMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
+                        </Button.ContextMenu>
+                    </Button>
                     <Button Style="{StaticResource CastButton}" Content="{Binding CastButtonText}" Margin="8,0,0,0"
                             IsEnabled="{Binding CanCast}"
                             Click="CastButton_Click" ToolTip="{Binding CastButtonToolTip}">

@@ -300,15 +300,30 @@ public partial class MainWindow : Window
         viewModel?.InitializeCommand.Execute(null);
     }
 
-    /// <summary>欢迎页按当前语言重新生成 HTML（版本号读程序集，不再依赖静态 Welcome.htm）。</summary>
+    /// <summary>
+    /// 欢迎页按当前语言重新生成 HTML（版本号读程序集，不再依赖静态 Welcome.htm）。
+    /// 优先落盘后按文件 URI 导航：NavigateToString 生成的文档没有基址，
+    /// Logo 的相对路径必然 404（换语言重建页面后就只剩破图）；落盘失败才回退内联 data URI。
+    /// </summary>
     private void RefreshWelcomePage()
     {
+        void Navigate()
+        {
+            var page = htmlPageService.WriteWelcomePage();
+            if (!string.IsNullOrWhiteSpace(page) && File.Exists(page))
+            {
+                WelcomeBrowser.Navigate(new Uri(page));
+                return;
+            }
+
+            WelcomeBrowser.NavigateToString(htmlPageService.BuildWelcomeHtml());
+        }
+
         var dispatcher = Dispatcher;
         if (dispatcher.CheckAccess())
-            WelcomeBrowser.NavigateToString(htmlPageService.BuildWelcomeHtml());
+            Navigate();
         else
-            dispatcher.BeginInvoke(new Action(() =>
-                WelcomeBrowser.NavigateToString(htmlPageService.BuildWelcomeHtml())));
+            dispatcher.BeginInvoke(new Action(Navigate));
     }
 
     private void MainWindow_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -476,9 +491,97 @@ public partial class MainWindow : Window
         AudioMenu.IsOpen = true;
     }
 
-    private void StatusHint(string text)
+    /// <summary>
+    /// 字幕菜单：外挂字幕、字幕轨切换、延迟微调、第二条字幕。
+    /// 菜单内容每次点击时重建，这样运行中刚加载的外挂轨能立刻出现在列表里。
+    /// </summary>
+    private void SubtitleButton_Click(object sender, RoutedEventArgs e)
     {
-        if (viewModel is not null)
+        if (sender is not Button btn || viewModel is null)
+            return;
+
+        SubtitleMenu.Items.Clear();
+        var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));
+        var dim = new SolidColorBrush(Color.FromRgb(154, 154, 154));
+
+        var loadItem = new MenuItem { Header = viewModel.L("LoadSubtitle"), Foreground = normal };
+        loadItem.Click += (_, _) => viewModel.LoadSubtitleFileCommand.Execute(null);
+        SubtitleMenu.Items.Add(loadItem);
+
+        SubtitleMenu.Items.Add(new Separator());
+
+        // 字幕轨：Id<0 为关闭，其余为内嵌轨或运行中加载的外挂轨
+        var current = viewModel.PlaybackService.SubtitleTrack;
+        var trackRoot = new MenuItem { Header = viewModel.L("SubtitleTrackLabel"), Foreground = normal };
+        foreach (var track in viewModel.SubtitleTracks)
+        {
+            var id = track.Id;
+            var trackItem = new MenuItem
+            {
+                Header = id < 0 ? viewModel.L("Off") : track.Name,
+                IsCheckable = true,
+                IsChecked = id == current,
+                Foreground = normal
+            };
+            trackItem.Click += (_, _) => viewModel.SetSubtitleTrackCommand.Execute(id);
+            trackRoot.Items.Add(trackItem);
+        }
+        SubtitleMenu.Items.Add(trackRoot);
+
+        // 延迟微调：字幕对不上口型时按 0.5 秒步进调
+        var delaySeconds = viewModel.PlaybackService.SubtitleDelayMs / 1000.0;
+        var delayRoot = new MenuItem { Header = viewModel.L("SubtitleDelayValue", delaySeconds), Foreground = normal };
+        var earlier = new MenuItem { Header = viewModel.L("SubtitleDelayEarlier"), Foreground = normal };
+        earlier.Click += (_, _) => viewModel.ShiftSubtitleDelayCommand.Execute(-500);
+        var later = new MenuItem { Header = viewModel.L("SubtitleDelayLater"), Foreground = normal };
+        later.Click += (_, _) => viewModel.ShiftSubtitleDelayCommand.Execute(500);
+        var reset = new MenuItem { Header = viewModel.L("SubtitleDelayReset"), Foreground = normal };
+        reset.Click += (_, _) => viewModel.PlaybackService.SubtitleDelayMs = 0;
+        delayRoot.Items.Add(earlier);
+        delayRoot.Items.Add(later);
+        delayRoot.Items.Add(new Separator());
+        delayRoot.Items.Add(reset);
+        SubtitleMenu.Items.Add(delayRoot);
+
+        SubtitleMenu.Items.Add(new Separator());
+
+        // 第二条字幕：独立叠加层，可与主字幕同时显示（双语对照）
+        var dualRoot = new MenuItem { Header = viewModel.L("SecondarySubtitleLabel"), Foreground = normal };
+        var loadSecond = new MenuItem { Header = viewModel.L("LoadSecondarySubtitle"), Foreground = normal };
+        loadSecond.Click += (_, _) => viewModel.LoadSecondarySubtitleCommand.Execute(null);
+        dualRoot.Items.Add(loadSecond);
+
+        var toggleSecond = new MenuItem
+        {
+            Header = viewModel.L("DualSubtitleToggle"),
+            IsCheckable = true,
+            IsChecked = viewModel.IsSecondarySubtitleOn && viewModel.HasSecondarySubtitle,
+            IsEnabled = viewModel.HasSecondarySubtitle,
+            Foreground = viewModel.HasSecondarySubtitle ? normal : dim
+        };
+        toggleSecond.Click += (_, _) => viewModel.ToggleSecondarySubtitleCommand.Execute(null);
+        dualRoot.Items.Add(toggleSecond);
+
+        var clearSecond = new MenuItem
+        {
+            Header = viewModel.L("ClearSecondarySubtitle"),
+            IsEnabled = viewModel.HasSecondarySubtitle,
+            Foreground = viewModel.HasSecondarySubtitle ? normal : dim
+        };
+        clearSecond.Click += (_, _) => viewModel.ClearSecondarySubtitleCommand.Execute(null);
+        dualRoot.Items.Add(clearSecond);
+
+        if (viewModel.HasSecondarySubtitle)
+            dualRoot.Items.Add(new MenuItem { Header = viewModel.SecondarySubtitleName, IsEnabled = false, Foreground = dim });
+
+        SubtitleMenu.Items.Add(dualRoot);
+
+        SubtitleMenu.PlacementTarget = btn;
+        SubtitleMenu.IsOpen = true;
+    }
+
+    private void StatusHint(string text)
+    {        if (viewModel is not null)
             viewModel.StatusText = text;
     }
 

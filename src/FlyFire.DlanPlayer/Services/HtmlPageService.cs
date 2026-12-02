@@ -1,4 +1,8 @@
+using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using FlyFire.DlanPlayer.Models;
 
 namespace FlyFire.DlanPlayer.Services;
@@ -9,8 +13,16 @@ namespace FlyFire.DlanPlayer.Services;
 /// </summary>
 public interface IHtmlPageService
 {
+    /// <summary>生成欢迎页 HTML（Logo 以 data URI 内联，用于无文件基址的兜底渲染）。</summary>
     string BuildWelcomeHtml();
+
     string BuildHelpHtml();
+
+    /// <summary>
+    /// 把欢迎页写到磁盘（Logo 走相对路径 Assets/Logo.png），返回可供 Navigate 的文件路径。
+    /// 失败返回 null，调用方回退到 NavigateToString。
+    /// </summary>
+    string? WriteWelcomePage();
 }
 
 public sealed class HtmlPageService : IHtmlPageService
@@ -22,11 +34,93 @@ public sealed class HtmlPageService : IHtmlPageService
 
     public HtmlPageService(ILocalizationService localization) => loc = localization;
 
-    public string BuildWelcomeHtml() => Render(WelcomeTemplate);
+    public string BuildWelcomeHtml() => Render(WelcomeTemplate, inlineLogo: true);
 
-    public string BuildHelpHtml() => Render(HelpTemplate);
+    public string BuildHelpHtml() => Render(HelpTemplate, inlineLogo: true);
 
-    private string Render(string template) => Token.Replace(template, match =>
+    /// <summary>
+    /// 欢迎页落盘目录：%LOCALAPPDATA%\FlyFire DLAN Player\pages。
+    /// 按语言各留一个文件（welcome-zh-CN.html），避免 WebBrowser 按 URL 缓存旧页面。
+    /// </summary>
+    private static readonly string PageDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "FlyFire DLAN Player", "pages");
+
+    public string? WriteWelcomePage()
+    {
+        try
+        {
+            var assetsDir = Path.Combine(PageDir, "Assets");
+            Directory.CreateDirectory(assetsDir);
+
+            // Logo 复制到页面同级目录，页面里用相对路径引用，任何 IE 模式都能加载
+            var logoSource = Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png");
+            var logoTarget = Path.Combine(assetsDir, "Logo.png");
+            if (File.Exists(logoSource))
+            {
+                var outdated = !File.Exists(logoTarget) ||
+                               new FileInfo(logoSource).LastWriteTimeUtc > new FileInfo(logoTarget).LastWriteTimeUtc;
+                if (outdated)
+                    File.Copy(logoSource, logoTarget, true);
+            }
+
+            var page = Path.Combine(PageDir, $"welcome-{loc.Language}.html");
+            File.WriteAllText(page, Render(WelcomeTemplate, inlineLogo: false), new UTF8Encoding(true));
+            return page;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 欢迎页中央 Logo 的 data URI。
+    /// 页面由 NavigateToString 加载，文档没有基址，相对路径 Assets/Logo.png 一定取不到图，
+    /// 切换语言重建页面后就会显示成「破图 + alt 文字」；所以这里把 Logo 缩到 256px 内联进 HTML。
+    /// 原图 1024×1024 / 约 900KB，直接内联会让 HTML 膨胀到 1MB 以上，缩到 256 后约 60KB。
+    /// </summary>
+    private static readonly Lazy<string> LogoDataUri = new(BuildLogoDataUri, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    private static string BuildLogoDataUri()
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png");
+            if (!File.Exists(path))
+                return TransparentPixel;
+
+            var decoder = new PngBitmapDecoder(
+                new Uri(path), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames.FirstOrDefault();
+            if (frame is null)
+                return TransparentPixel;
+
+            BitmapSource source = frame;
+            var longest = Math.Max(frame.PixelWidth, frame.PixelHeight);
+            if (longest > 256)
+            {
+                var scale = 256.0 / longest;
+                source = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
+            }
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(source));
+            using var buffer = new MemoryStream();
+            encoder.Save(buffer);
+            return "data:image/png;base64," + Convert.ToBase64String(buffer.ToArray());
+        }
+        catch
+        {
+            // 读图失败时退回透明像素：宁可没有 Logo，也不要在页面里留破图图标
+            return TransparentPixel;
+        }
+    }
+
+    /// <summary>1×1 透明 GIF：图片加载失败时用它占位，避免 IE 显示破图标记。</summary>
+    private const string TransparentPixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+    private string Render(string template, bool inlineLogo) => Token.Replace(template, match =>
     {
         var key = match.Groups[1].Value;
         return key switch
@@ -34,6 +128,8 @@ public sealed class HtmlPageService : IHtmlPageService
             "Version" => AppVersion.Display,
             "LangCode" => loc.Language,
             "Dir" => loc.IsRightToLeft ? "rtl" : "ltr",
+            // 落盘页面用相对路径（有文件基址）；NavigateToString 没有基址，只能用内联 data URI
+            "LogoSrc" => inlineLogo ? LogoDataUri.Value : "Assets/Logo.png",
             _ => loc.Get(key)
         };
     });
@@ -59,7 +155,7 @@ public sealed class HtmlPageService : IHtmlPageService
 <body>
   <table class="page"><tr><td class="cell">
     <div>
-      <img class="logo" src="Assets/Logo.png" alt="FlyFire DLAN Player">
+      <img class="logo" src="{{LogoSrc}}" alt="FlyFire DLAN Player">
       <h1>{{WelcomeTitle}}</h1>
       <p>{{WelcomeSubtitle}}</p>
     </div>

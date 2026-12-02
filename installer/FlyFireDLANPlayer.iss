@@ -1,0 +1,383 @@
+; ============================================================================
+;  FlyFire DLAN Player —— Inno Setup 安装脚本
+;  构建：installer\build-installer.ps1（或直接 ISCC.exe installer\FlyFireDLANPlayer.iss）
+;
+;  安装时的运行环境策略：
+;    · .NET 10 桌面运行时  缺失 → 静默安装随包内置的官方安装器（失败则中止安装）
+;    · VC++ 2015-2022 x64  缺失 → 静默安装随包内置的官方安装器（失败仅警告，不阻断）
+;    · libVLC 播放内核      不打包（245MB），由程序首次启动时自行下载，安装向导里明确提示
+; ============================================================================
+
+#define AppName        "FlyFire DLAN Player"
+#define AppShortName   "FlyFireDLANPlayer"
+#define AppPublisher   "FlyFire"
+#define AppExeName     "FlyFireDLANPlayer.exe"
+
+; 以下宏可用 ISCC 命令行 /D 覆盖（build-installer.ps1 会传 /DAppVersion=<版本>）
+#ifndef AppVersion
+  #define AppVersion "0.0.37"
+#endif
+#define PublishDir     "..\publish\" + AppVersion
+
+; 构建「测试包」时另用：免提权、装到用户目录、带假依赖安装器
+#ifndef RedistDir
+  #define RedistDir "redist"
+#endif
+#ifndef Privileges
+  #define Privileges "admin"
+#endif
+#ifndef SetupSuffix
+  #define SetupSuffix ""
+#endif
+
+[Setup]
+AppId={{8F3A2E1C-5B47-4C2B-9A11-6D0F5C7E9B21}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher={#AppPublisher}
+VersionInfoVersion={#AppVersion}
+VersionInfoDescription={#AppName} 安装程序
+VersionInfoProductName={#AppName}
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+LicenseFile=..\LICENSE
+OutputDir=..\dist
+OutputBaseFilename={#AppShortName}-{#AppVersion}-setup{#SetupSuffix}
+SetupIconFile=..\src\FlyFire.DlanPlayer\Assets\Logo.ico
+UninstallDisplayIcon={app}\{#AppExeName}
+UninstallDisplayName={#AppName} {#AppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+PrivilegesRequired={#Privileges}
+CloseApplications=yes
+RestartApplications=no
+AllowNoIcons=yes
+
+[Languages]
+Name: "zh"; MessagesFile: "lang\ChineseSimplified.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[Files]
+; 主程序（framework-dependent 发布产物，不含 .pdb）
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; 依赖安装器：只在需要时释放到临时目录，安装完即删
+Source: "{#RedistDir}\windowsdesktop-runtime-10-win-x64.exe"; DestDir: "{tmp}"; Flags: dontcopy deleteafterinstall
+Source: "{#RedistDir}\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: dontcopy deleteafterinstall
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
+Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  EnvPage: TWizardPage;
+  DotNetLabel: TNewStaticText;
+  VcLabel: TNewStaticText;
+  VlcLabel: TNewStaticText;
+  VcInstallFailed: Boolean;
+  { 以下两项只在测试包（/DForceMissingDeps）中存在，用于模拟「缺失 → 静默安装 → 复检」全流程 }
+  #ifdef ForceMissingDeps
+  PendDotNet: Boolean;
+  PendVc: Boolean;
+  #endif
+
+const
+  DotNetDownloadHint = '安装时会自动静默安装（约 57 MB）';
+  VcDownloadHint     = '安装时会自动静默安装（约 24 MB）';
+
+{ ---------- 运行环境检测 ---------- }
+
+function InitializeSetup(): Boolean;
+begin
+  #ifdef ForceMissingDeps
+    PendDotNet := True;
+    PendVc := True;
+  #endif
+  Result := True;
+end;
+
+function IfThenStr(Condition: Boolean; const IfTrue, IfFalse: String): String;
+begin
+  if Condition then
+    Result := IfTrue
+  else
+    Result := IfFalse;
+end;
+
+{ 在 %ProgramFiles%\dotnet\shared\Microsoft.WindowsDesktop.App 下找 10.x 版本目录 }
+function HasDotNet10Under(const Root: String): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if not DirExists(Root) then
+    Exit;
+  if FindFirst(AddBackslash(Root) + '*', FindRec) then
+  try
+    repeat
+      if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+         (Pos('10.', FindRec.Name) = 1) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
+function IsDotNetDesktopRuntime10Installed(): Boolean;
+begin
+  Result := HasDotNet10Under(ExpandConstant('{commonpf}\dotnet\shared\Microsoft.WindowsDesktop.App'))
+         or HasDotNet10Under(ExpandConstant('{commonpf32}\dotnet\shared\Microsoft.WindowsDesktop.App'));
+end;
+
+{ VC++ 2015-2022 x64 运行库：官方安装器写的注册表标志 }
+function IsVCRedistX64Installed(): Boolean;
+var
+  Installed: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM64,
+              'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed)
+            and (Installed = 1);
+end;
+
+{ libVLC 播放内核由程序自行下载到 %LOCALAPPDATA%，这里只做提示 }
+function HasVlcRuntime(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{localappdata}\FlyFire DLAN Player\runtime\libvlc.dll'))
+         or FileExists(ExpandConstant('{localappdata}\FlyFire DLAN Player\runtime\libvlc\libvlc.dll'));
+end;
+
+function IsDotNetReady(): Boolean;
+begin
+  { 测试包用 /DForceMissingDeps 模拟「一开始缺失」，装完置为就绪 }
+  #ifdef ForceMissingDeps
+    if PendDotNet then
+    begin
+      Result := False;
+      Exit;
+    end;
+  #endif
+  Result := IsDotNetDesktopRuntime10Installed();
+end;
+
+function IsVcReady(): Boolean;
+begin
+  #ifdef ForceMissingDeps
+    if PendVc then
+    begin
+      Result := False;
+      Exit;
+    end;
+  #endif
+  Result := IsVCRedistX64Installed();
+end;
+
+{ ---------- 自定义「运行环境」页 ---------- }
+
+procedure InitializeWizard();
+var
+  Title: TNewStaticText;
+  Hint: TNewStaticText;
+begin
+  EnvPage := CreateCustomPage(wpWelcome, '运行环境检查',
+    '安装程序已检查本机是否具备运行所需的组件，缺失项会在安装过程中自动静默安装。');
+
+  Title := TNewStaticText.Create(EnvPage);
+  Title.Parent := EnvPage.Surface;
+  Title.Caption := '检测结果';
+  Title.Font.Style := [fsBold];
+  Title.Top := 0;
+
+  DotNetLabel := TNewStaticText.Create(EnvPage);
+  DotNetLabel.Parent := EnvPage.Surface;
+  DotNetLabel.Top := Title.Top + ScaleY(26);
+  DotNetLabel.Width := EnvPage.SurfaceWidth;
+  DotNetLabel.AutoSize := False;
+  DotNetLabel.WordWrap := True;
+  DotNetLabel.Height := ScaleY(34);
+
+  VcLabel := TNewStaticText.Create(EnvPage);
+  VcLabel.Parent := EnvPage.Surface;
+  VcLabel.Top := DotNetLabel.Top + DotNetLabel.Height + ScaleY(6);
+  VcLabel.Width := EnvPage.SurfaceWidth;
+  VcLabel.AutoSize := False;
+  VcLabel.WordWrap := True;
+  VcLabel.Height := ScaleY(34);
+
+  VlcLabel := TNewStaticText.Create(EnvPage);
+  VlcLabel.Parent := EnvPage.Surface;
+  VlcLabel.Top := VcLabel.Top + VcLabel.Height + ScaleY(6);
+  VlcLabel.Width := EnvPage.SurfaceWidth;
+  VlcLabel.AutoSize := False;
+  VlcLabel.WordWrap := True;
+  VlcLabel.Height := ScaleY(52);
+
+  Hint := TNewStaticText.Create(EnvPage);
+  Hint.Parent := EnvPage.Surface;
+  Hint.Caption :=
+    '静默安装会以管理员权限运行官方安装器，全程无弹窗、不重启系统。' + #13#10 +
+    '若系统提示需要重启完成 .NET 安装，重启后再运行本程序即可。';
+  Hint.Top := VlcLabel.Top + VlcLabel.Height + ScaleY(14);
+  Hint.Width := EnvPage.SurfaceWidth;
+  Hint.AutoSize := False;
+  Hint.WordWrap := True;
+  Hint.Height := ScaleY(46);
+  Hint.Font.Color := clGray;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> EnvPage.ID then
+    Exit;
+
+  if IsDotNetReady() then
+  begin
+    DotNetLabel.Caption := '✓ .NET 10 桌面运行时：已安装';
+    DotNetLabel.Font.Color := clGreen;
+  end
+  else
+  begin
+    DotNetLabel.Caption := '✗ .NET 10 桌面运行时：未安装 —— ' + DotNetDownloadHint;
+    DotNetLabel.Font.Color := clRed;
+  end;
+
+  if IsVcReady() then
+  begin
+    VcLabel.Caption := '✓ Microsoft Visual C++ 2015-2022 (x64)：已安装';
+    VcLabel.Font.Color := clGreen;
+  end
+  else
+  begin
+    VcLabel.Caption := '✗ Microsoft Visual C++ 2015-2022 (x64)：未安装 —— ' + VcDownloadHint;
+    VcLabel.Font.Color := clRed;
+  end;
+
+  if HasVlcRuntime() then
+  begin
+    VlcLabel.Caption := '✓ libVLC 播放内核：已存在于本机缓存';
+    VlcLabel.Font.Color := clGreen;
+  end
+  else
+  begin
+    VlcLabel.Caption :=
+      '· libVLC 播放内核：未下载。这部分约 245 MB，不随安装包分发，' +
+      '程序首次启动时自动下载（需联网）；下载一次后长期有效。';
+    VlcLabel.Font.Color := clGray;
+  end;
+end;
+
+{ ---------- 安装前静默补齐依赖 ---------- }
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  ExePath: String;
+begin
+  Result := '';
+  VcInstallFailed := False;
+
+  { .NET 10 桌面运行时：缺则静默安装，失败则中止（没有它程序起不来） }
+  if not IsDotNetReady() then
+  begin
+    WizardForm.StatusLabel.Caption := '正在静默安装 .NET 10 桌面运行时，请稍候（约 1-2 分钟）…';
+    ExtractTemporaryFile('windowsdesktop-runtime-10-win-x64.exe');
+    ExePath := ExpandConstant('{tmp}\windowsdesktop-runtime-10-win-x64.exe');
+    if not Exec(ExePath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      Result := '无法启动 .NET 桌面运行时安装程序，请检查是否有安全软件拦截。';
+      Exit;
+    end;
+
+    if (ResultCode = 3010) then
+      NeedsRestart := True;
+
+    if not ((ResultCode = 0) or (ResultCode = 1638) or (ResultCode = 3010)) then
+    begin
+      Result := Format('安装 .NET 10 桌面运行时失败（错误码 %d）。' + #13#10 +
+                       '请手动安装后重新运行本安装程序。', [ResultCode]);
+      Exit;
+    end;
+
+    #ifdef ForceMissingDeps
+      PendDotNet := False;
+    #endif
+
+    if not IsDotNetReady() then
+    begin
+      Result := '已运行 .NET 10 桌面运行时安装程序，但未检测到安装结果，安装无法继续。';
+      Exit;
+    end;
+  end;
+
+  { VC++ 运行库：缺则静默安装；失败不阻断（多数机器上程序仍可运行，完成页会提示） }
+  if not IsVcReady() then
+  begin
+    WizardForm.StatusLabel.Caption := '正在静默安装 Microsoft Visual C++ 运行库，请稍候…';
+    ExtractTemporaryFile('vc_redist.x64.exe');
+    ExePath := ExpandConstant('{tmp}\vc_redist.x64.exe');
+    if Exec(ExePath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    begin
+      if (ResultCode = 3010) then
+        NeedsRestart := True;
+      if not ((ResultCode = 0) or (ResultCode = 1638) or (ResultCode = 3010)) then
+        VcInstallFailed := True;
+    end
+    else
+      VcInstallFailed := True;
+
+    #ifdef ForceMissingDeps
+      PendVc := False;
+    #endif
+  end;
+end;
+
+{ ---------- 完成页补充说明 ---------- }
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := MemoDirInfo;
+  if MemoGroupInfo <> '' then
+    Result := Result + NewLine + MemoGroupInfo;
+  if MemoTasksInfo <> '' then
+    Result := Result + NewLine + MemoTasksInfo;
+
+  Result := Result + NewLine + NewLine + '运行环境：' + NewLine;
+  Result := Result + '  .NET 10 桌面运行时：' + IfThenStr(IsDotNetReady(), '就绪', '将在安装时自动安装') + NewLine;
+  Result := Result + '  Visual C++ 2015-2022 x64：' + IfThenStr(IsVcReady(), '就绪', '将在安装时自动安装') + NewLine;
+  if HasVlcRuntime() then
+    Result := Result + '  libVLC 播放内核：本机已有缓存'
+  else
+    Result := Result + '  libVLC 播放内核：首次启动时自动下载（约 245 MB，需联网）';
+end;
+
+{ ---------- 卸载：询问是否删除本地数据 ---------- }
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    if MsgBox('是否同时删除本程序的本地数据？' + #13#10 + #13#10 +
+              '包括：libVLC 运行时（约 245 MB）、播放缓存、播放历史与设置。' + #13#10 +
+              '选择「否」将保留，重装后可直接沿用。',
+              mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\FlyFire DLAN Player'), True, True, True);
+  end;
+end;

@@ -27,9 +27,21 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IPlaylistService playlistService;
     private readonly ILocalizationService localizationService;
     private readonly ThemeColorService themeColorService;
+    private readonly IPlaybackHistoryService historyService;
+    private readonly ISecondarySubtitleService secondarySubtitle;
+    private readonly IFileAssociationService fileAssociationService;
     private readonly Stack<string> browseHistory = new();
     private readonly Stack<string> browsePathHistory = new();
     private readonly Random shuffleRandom = new();
+    // 双击文件/命令行传进来、但播放内核还没就绪的路径，等 InitializeAsync 完成后再播
+    private string? pendingOpenPath;
+
+    // 断点续播：待跳转秒数与尝试次数（VLC 起播后才允许 Seek，靠定时器反复确认时长已知）
+    private DispatcherTimer? resumeTimer;
+    private long pendingResumeSeconds;
+    private int resumeAttempts;
+    private long lastHistoryRecordSeconds = -1;
+    private DispatcherTimer? historyClearTimer;
 
     // 投屏状态：起点对齐 + 指令同步（播放/暂停/拖动），接收端自行播放
     private DlanDevice? castingDevice;
@@ -67,7 +79,10 @@ public sealed partial class MainViewModel : ObservableObject
         IUrlMediaService urlMediaService,
         IPlaylistService playlistService,
         ILocalizationService localizationService,
-        ThemeColorService themeColorService)
+        ThemeColorService themeColorService,
+        IPlaybackHistoryService historyService,
+        ISecondarySubtitleService secondarySubtitle,
+        IFileAssociationService fileAssociationService)
     {
         this.discoveryService = discoveryService;
         this.shareService = shareService;
@@ -85,6 +100,13 @@ public sealed partial class MainViewModel : ObservableObject
         this.playlistService = playlistService;
         this.localizationService = localizationService;
         this.themeColorService = themeColorService;
+        this.historyService = historyService;
+        this.secondarySubtitle = secondarySubtitle;
+        this.fileAssociationService = fileAssociationService;
+
+        // 断点续播定时器：只创建一次，避免每次开播重复挂事件
+        resumeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        resumeTimer.Tick += (_, _) => ResumeTick();
 
         // 外观：主题色恢复；语言在构造函数末尾统一初始化（避免早期刷新访问尚未就绪的字段）
         localizationService.LanguageChanged += () =>
@@ -115,6 +137,13 @@ public sealed partial class MainViewModel : ObservableObject
         subtitlePositionTop = settingsService.SubtitlePositionTop;
         subtitleShowPartial = settingsService.SubtitleShowPartial;
         playMode = (PlayMode)Math.Clamp(settingsService.PlayMode, 0, 3);
+        // 播放偏好：断点续播、均衡器、音量标准化
+        resumePlayback = settingsService.ResumePlayback;
+        eqEnabled = settingsService.EqEnabled;
+        selectedEqPresetIndex = Math.Clamp(settingsService.EqPreset, 0, EqProfiles.Count - 1);
+        volumeNormalize = settingsService.VolumeNormalize;
+        // 文件关联当前状态（默认程序是否已是本播放器），设置页据此显示提示
+        isDefaultPlayer = fileAssociationService.IsDefault;
         // 启动自动恢复上次播放列表（只填面板，不播放、不改变当前播放、不抢切集序列）
         foreach (var saved in playlistService.Load())
             PlaylistItems.Add(saved);
@@ -149,6 +178,9 @@ public sealed partial class MainViewModel : ObservableObject
                 if (!IsSeeking)
                     TimeSeconds = time;
                 LengthSeconds = length;
+                // 第二条字幕与断点记录都跟随播放进度，放在同一个回调里，避免多开定时器
+                SyncSecondarySubtitle(time);
+                TrackHistory(time, length);
             }
 
             var dispatcher = Application.Current?.Dispatcher;
@@ -168,9 +200,27 @@ public sealed partial class MainViewModel : ObservableObject
                 dispatcher.BeginInvoke(Apply);
         };
 
+        // 硬解失败自动降级：把实际生效的模式同步回设置与界面，避免用户以为设置没生效
+        playbackService.DecodeFallback += mode =>
+        {
+            void Apply()
+            {
+                SelectedDecodeMode = NormalizeDecodeMode(mode);
+                settingsService.DecodeMode = SelectedDecodeMode;
+                settingsService.Save();
+                RefreshDecodeInfo();
+                StatusText = L("StatusHwFallback", DecodeInfoText);
+            }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher is null || dispatcher.CheckAccess())
+                Apply();
+            else
+                dispatcher.BeginInvoke(Apply);
+        };
+
         InitializeCommand = new AsyncRelayCommand(InitializeAsync);
-        RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync, () => !IsBusy);
-        ToggleShowAllDevicesCommand = new RelayCommand(() => ShowAllDevices = !ShowAllDevices);
+        RefreshDevicesCommand = new AsyncRelayCommand(RefreshDevicesAsync, () => !IsBusy);        ToggleShowAllDevicesCommand = new RelayCommand(() => ShowAllDevices = !ShowAllDevices);
         SelectDeviceCommand = new AsyncRelayCommand<DlanDevice>(SelectDeviceAsync);
         PlayMediaCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Share));
         PlayFromPlaylistCommand = new AsyncRelayCommand<MediaItem>(item => PlayMediaAsync(item, PlaybackContext.Playlist));
@@ -193,6 +243,10 @@ public sealed partial class MainViewModel : ObservableObject
         StopCommand = new RelayCommand(() =>
         {
             // 本机停止不影响投屏：接收端继续播放，直到用户点「停止投屏」或下一次投屏
+            // 停止前落一次断点，下次打开同一媒体能接着看
+            SaveHistoryPosition();
+            if (IsHistoryPanelOpen)
+                RefreshHistoryItems();
             playbackService.Stop();
             if (IsSubtitleOn)
             {
@@ -228,7 +282,7 @@ public sealed partial class MainViewModel : ObservableObject
         OpenAboutCommand = new RelayCommand(() => AboutRequested?.Invoke());
         SetRateCommand = new RelayCommand<float>(SetRate);
         ToggleSubtitleCommand = new AsyncRelayCommand(ToggleSubtitleAsync, () => !IsBusy);
-        ToggleQueueCommand = new RelayCommand(() => IsQueuePanelOpen = !IsQueuePanelOpen);
+        ToggleQueueCommand = new RelayCommand(ToggleQueue);
         CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync, _ => CanCast);
         StopCastCommand = new RelayCommand(() => StopCast());
         ToggleLocalMuteCommand = new RelayCommand(ToggleLocalMute);
@@ -248,6 +302,19 @@ public sealed partial class MainViewModel : ObservableObject
         ClearPlaylistCommand = new RelayCommand(ClearPlaylist);
         OpenHelpCommand = new RelayCommand(() => HelpRequested?.Invoke());
         SetThemeColorCommand = new RelayCommand<int>(SetThemeColor);
+        LoadSubtitleFileCommand = new RelayCommand(LoadSubtitleFile);
+        SetSubtitleTrackCommand = new RelayCommand<int>(SetSubtitleTrack);
+        ShiftSubtitleDelayCommand = new RelayCommand<int>(ShiftSubtitleDelay);
+        LoadSecondarySubtitleCommand = new RelayCommand(LoadSecondarySubtitle);
+        ToggleSecondarySubtitleCommand = new RelayCommand(() => IsSecondarySubtitleOn = !IsSecondarySubtitleOn);
+        ClearSecondarySubtitleCommand = new RelayCommand(ClearSecondarySubtitle);
+        ApplyAudioSettingsCommand = new RelayCommand(ApplyAudioSettings);
+        ToggleHistoryCommand = new RelayCommand(ToggleHistory);
+        ResumeFromHistoryCommand = new AsyncRelayCommand<ContinueWatchingItem>(ResumeFromHistoryAsync);
+        RemoveHistoryEntryCommand = new RelayCommand<ContinueWatchingItem>(RemoveHistoryEntry);
+        ClearHistoryCommand = new RelayCommand(ClearHistory);
+        SetDefaultPlayerCommand = new RelayCommand(SetDefaultPlayer);
+        ClearDefaultPlayerCommand = new RelayCommand(ClearDefaultPlayer);
 
         // 语言初始化：SelectedLanguage 默认值与 settings.Language 默认值同为 "auto" 时，
         // ObservableProperty 不会触发 OnSelectedLanguageChanged，必须显式 ApplyLanguage()
@@ -325,6 +392,81 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string castStatusText = string.Empty;
     [ObservableProperty] private bool isCasting;
     [ObservableProperty] private bool isLocalMuted;
+
+    // —— 第二条字幕 / 字幕延迟 ——
+    [ObservableProperty] private string secondarySubtitleText = string.Empty;
+    [ObservableProperty] private bool isSecondarySubtitleOn;
+    [ObservableProperty] private string secondarySubtitleInfo = string.Empty;
+    [ObservableProperty] private string subtitleDelayText = string.Empty;
+
+    // —— 断点续播 / 音频 ——
+    [ObservableProperty] private bool resumePlayback = true;
+    [ObservableProperty] private bool eqEnabled;
+    [ObservableProperty] private int selectedEqPresetIndex;
+    [ObservableProperty] private bool volumeNormalize;
+
+    // —— 「继续观看」右栏面板 ——
+    [ObservableProperty] private bool isHistoryPanelOpen;
+    [ObservableProperty] private bool isHistoryEmpty = true;
+    [ObservableProperty] private bool isHistoryClearConfirming;
+
+    /// <summary>最近 20 条断点记录，按最近播放时间倒序。</summary>
+    public ObservableCollection<ContinueWatchingItem> ContinueWatchingItems { get; } = [];
+
+    public string HistoryCountText => L("HistoryCount", ContinueWatchingItems.Count);
+
+    public string ClearHistoryText => IsHistoryClearConfirming ? L("ConfirmClear") : L("ClearAll");
+
+    /// <summary>右栏标题随面板切换，避免三个面板各写一份标题绑定。</summary>
+    public string RightPanelTitle =>
+        IsHistoryPanelOpen ? L("ContinueWatching")
+        : IsQueuePanelOpen ? L("Playlist")
+        : SharePathText;
+
+    /// <summary>共享列表只在「播放列表」「继续观看」都未打开时显示。</summary>
+    public bool IsSharePanelVisible => !IsQueuePanelOpen && !IsHistoryPanelOpen;
+
+    partial void OnIsQueuePanelOpenChanged(bool value) => NotifyRightPanelState();
+
+    partial void OnIsHistoryPanelOpenChanged(bool value) => NotifyRightPanelState();
+
+    partial void OnIsHistoryClearConfirmingChanged(bool value) => OnPropertyChanged(nameof(ClearHistoryText));
+
+    private void NotifyRightPanelState()
+    {
+        OnPropertyChanged(nameof(RightPanelTitle));
+        OnPropertyChanged(nameof(IsSharePanelVisible));
+    }
+
+    // —— 文件关联 ——
+    [ObservableProperty] private bool isDefaultPlayer;
+
+    /// <summary>设置页展示的「当前状态」文案。</summary>
+    public string AssociationHint => IsDefaultPlayer ? L("AssocIsDefault") : L("AssocNotDefault");
+
+    /// <summary>已声明的扩展名清单，设置页直接铺出来给用户看，不用猜「到底支持哪些」。</summary>
+    public string AssociationExtensionsText => string.Join(" ", fileAssociationService.Extensions);
+
+    partial void OnIsDefaultPlayerChanged(bool value) => OnPropertyChanged(nameof(AssociationHint));
+
+    /// <summary>可选字幕轨（“关闭” + 内嵌轨 + 运行中加载的外挂轨）。菜单打开时读取。</summary>
+    public IReadOnlyList<SubtitleTrackOption> SubtitleTracks => playbackService.GetSubtitleTracks();
+
+    /// <summary>均衡器预设名（随界面语言刷新）。</summary>
+    public IReadOnlyList<string> EqPresetNames => EqProfiles.All.Select(profile => L($"Eq_{profile.Key}")).ToList();
+
+    /// <summary>已载入第二条字幕的文件名；未载入为空。</summary>
+    public string SecondarySubtitleName => secondarySubtitle.FileName;
+
+    public bool HasSecondarySubtitle => secondarySubtitle.IsLoaded;
+
+    /// <summary>勾选断点续播即时保存（不需要按「应用」）。</summary>
+    partial void OnResumePlaybackChanged(bool value)
+    {
+        settingsService.ResumePlayback = value;
+        settingsService.Save();
+    }
+
 
     // 解码设置
     public IReadOnlyList<string> DecodeModes { get; } = ["auto", "d3d11va", "dxva2", "none"];
@@ -571,6 +713,25 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand OpenHelpCommand { get; }
     public IRelayCommand<int> SetThemeColorCommand { get; }
 
+    // —— 字幕 / 音频 / 续播 ——
+    public IRelayCommand LoadSubtitleFileCommand { get; }
+    public IRelayCommand<int> SetSubtitleTrackCommand { get; }
+    public IRelayCommand<int> ShiftSubtitleDelayCommand { get; }
+    public IRelayCommand LoadSecondarySubtitleCommand { get; }
+    public IRelayCommand ToggleSecondarySubtitleCommand { get; }
+    public IRelayCommand ClearSecondarySubtitleCommand { get; }
+    public IRelayCommand ApplyAudioSettingsCommand { get; }
+
+    // —— 继续观看 ——
+    public IRelayCommand ToggleHistoryCommand { get; }
+    public IAsyncRelayCommand<ContinueWatchingItem> ResumeFromHistoryCommand { get; }
+    public IRelayCommand<ContinueWatchingItem> RemoveHistoryEntryCommand { get; }
+    public IRelayCommand ClearHistoryCommand { get; }
+
+    // —— 文件关联 ——
+    public IRelayCommand SetDefaultPlayerCommand { get; }
+    public IRelayCommand ClearDefaultPlayerCommand { get; }
+
     public event Action? SettingsRequested;
     public event Action? AboutRequested;
     public event Action? HelpRequested;
@@ -617,10 +778,22 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SubtitleStatus));
         OnPropertyChanged(nameof(PlaylistAutoSaveText));
         OnPropertyChanged(nameof(ClearButtonText));
+        OnPropertyChanged(nameof(ClearHistoryText));
+        OnPropertyChanged(nameof(RightPanelTitle));
+        OnPropertyChanged(nameof(AssociationHint));
+        // 「继续观看」的条目文案是构造时算好的，切语言要整表重建
+        if (IsHistoryPanelOpen)
+            RefreshHistoryItems();
+        else
+            OnPropertyChanged(nameof(HistoryCountText));
         OnPropertyChanged(nameof(LocalSoundButtonText));
         OnPropertyChanged(nameof(PlayModeText));
         OnPropertyChanged(nameof(ThemeColorNames));
         OnPropertyChanged(nameof(LanguageCodes));
+        // 均衡器预设名与字幕延迟文案由 L() 拼出，语言切换必须显式重算
+        OnPropertyChanged(nameof(EqPresetNames));
+        OnPropertyChanged(nameof(SubtitleDelayText));
+        OnPropertyChanged(nameof(SecondarySubtitleInfo));
         OnPropertyChanged(nameof(TitleContext));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(CastStatusText));
@@ -697,7 +870,7 @@ public sealed partial class MainViewModel : ObservableObject
         var libraryDirectory = Path.GetDirectoryName(status.LibraryPath);
         playbackService.Initialize(
             string.IsNullOrWhiteSpace(libraryDirectory) ? status.Directory : libraryDirectory,
-            SelectedDecodeMode, SelectedGpuIndex);
+            SelectedDecodeMode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
         PlaybackReady?.Invoke();
         Volume = playbackService.Volume;
         RefreshDecodeInfo();
@@ -706,6 +879,10 @@ public sealed partial class MainViewModel : ObservableObject
         RefreshCacheSize();
         await DiscoverInternalAsync();
         IsBusy = false;
+
+        // 启动时通过「打开方式」/命令行带进来的文件，内核就绪后再播
+        if (pendingOpenPath is not null)
+            await PlayPendingPathAsync();
     }
 
     private async Task RefreshDevicesAsync()
@@ -888,11 +1065,14 @@ public sealed partial class MainViewModel : ObservableObject
         PlayingMeta = $"{item.Source} · {item.Meta}";
         IsPlaybackUnavailable = false;
         SubtitleText = string.Empty;
+        SecondarySubtitleText = string.Empty;
         // 换片不影响投屏：接收端继续播放当前投屏内容，直到用户点「停止投屏」或下一次投屏
         playbackService.Play(item);
         playbackService.Rate = PlaybackRate;
         SetScene(AppScene.Playing);
         StatusText = L("StatusPlaying", item.Name);
+        // 有断点就从上次位置接着播；没有则正常从头开始
+        ArmResume(item);
     }
 
     private async Task OpenLocalFileAsync()
@@ -985,8 +1165,15 @@ public sealed partial class MainViewModel : ObservableObject
     /// 按播放来源设置右栏默认面板：仅 DLAN 共享显示共享内容，其余显示播放列表。
     /// 只在播放来源确定、停止、启动时调用；用户手动切换后不再被强制覆盖。
     /// </summary>
-    private void SetDefaultRightPanel() =>
+    /// <summary>
+    /// 默认面板：播放共享内容显示共享列表，其余场景显示播放列表。
+    /// 「继续观看」是临时打开的视图，开播时收起，避免用户点完续播还停在列表里。
+    /// </summary>
+    private void SetDefaultRightPanel()
+    {
+        IsHistoryPanelOpen = false;
         IsQueuePanelOpen = playbackContext != PlaybackContext.Share;
+    }
 
     private IReadOnlyList<MediaItem> CurrentPlaySequence => playbackContext switch
     {
@@ -1056,6 +1243,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>媒体自然播完：按模式切集/重播/停住。</summary>
     private void HandlePlaybackEnded()
     {
+        // 播完就清掉断点，否则下次打开会直接跳到结尾
+        if (SelectedMedia is not null)
+            historyService.ClearPosition(SelectedMedia.Uri);
+        if (IsHistoryPanelOpen)
+            RefreshHistoryItems();
+
         var playable = CurrentPlaySequence.Where(item => item.IsPlayable).ToList();
         if (playable.Count == 0)
             return;
@@ -1197,14 +1390,18 @@ public sealed partial class MainViewModel : ObservableObject
         // 停止当前播放并重建内核后立即恢复播放状态（VideoView 通过 PlaybackReady 重新挂载）
         var wasPlaying = SelectedMedia is not null && IsPlaying;
         var resumeMedia = SelectedMedia;
+        var resumePosition = playbackService.Time;
+        SaveHistoryPosition();
         playbackService.Stop();
-        playbackService.Initialize(RuntimePath, mode, SelectedGpuIndex);
+        playbackService.Initialize(RuntimePath, mode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
         PlaybackReady?.Invoke();
         RefreshDecodeInfo();
 
         if (wasPlaying && resumeMedia is not null)
         {
             playbackService.Play(resumeMedia);
+            // 切解码器不该丢进度：重建后回到原来的位置
+            ResumeAt(resumePosition);
             StatusText = L("StatusDecodeSwitched", DecodeInfoText);
         }
         else
@@ -1243,6 +1440,380 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = L("StatusSubtitleSaved", SubtitleFontSize,
             SubtitlePositionTop ? L("PosTop") : L("PosBottom"),
             SubtitleShowPartial ? L("PartialOn") : L("PartialOff"));
+    }
+
+    // ================= 断点续播 =================
+
+    /// <summary>有断点就排队跳转；VLC 起播需要时间，真正的 Seek 在 ResumeTick 里做。</summary>
+    private void ArmResume(MediaItem item)
+    {
+        resumeTimer?.Stop();
+        pendingResumeSeconds = 0;
+        if (!settingsService.ResumePlayback || !item.IsPlayable)
+            return;
+
+        var entry = historyService.Find(item.Uri);
+        if (entry is null)
+            return;
+
+        pendingResumeSeconds = entry.PositionSeconds;
+        resumeAttempts = 0;
+        resumeTimer?.Start();
+        StatusText = L("StatusResuming", FormatTime(entry.PositionSeconds));
+    }
+
+    /// <summary>重建内核后回到原进度（切解码器、改音频设置时用）。</summary>
+    private void ResumeAt(long seconds)
+    {
+        if (seconds <= 2)
+            return;
+        pendingResumeSeconds = seconds;
+        resumeAttempts = 0;
+        resumeTimer?.Start();
+    }
+
+    private void ResumeTick()
+    {
+        if (pendingResumeSeconds <= 0)
+        {
+            resumeTimer?.Stop();
+            return;
+        }
+
+        resumeAttempts++;
+        // 时长未知时先等一会儿（部分网络流要几秒才拿到长度），最多等约 8 秒
+        if (LengthSeconds <= 0 && resumeAttempts < 10)
+            return;
+
+        var target = LengthSeconds > 0
+            ? Math.Min(pendingResumeSeconds, Math.Max(0, LengthSeconds - 3))
+            : pendingResumeSeconds;
+
+        resumeTimer?.Stop();
+        pendingResumeSeconds = 0;
+        if (target <= 1)
+            return;
+
+        playbackService.Time = target;
+        TimeSeconds = target;
+        StatusText = L("StatusResumedTo", FormatTime(target));
+        AppLog.Write($"断点续播：跳转到 {FormatTime(target)}");
+    }
+
+    /// <summary>把当前位置记入历史（停止、切集、重建内核前调用）。</summary>
+    private void SaveHistoryPosition()
+    {
+        var item = SelectedMedia;
+        if (item is null || !item.IsPlayable)
+            return;
+        var position = playbackService.Time;
+        if (position <= 0)
+            return;
+        var duration = playbackService.Length > 0 ? playbackService.Length : LengthSeconds;
+        historyService.Record(item.Uri, item.Name, position, duration);
+        historyService.Flush();
+        lastHistoryRecordSeconds = position;
+    }
+
+    /// <summary>播放中每 10 秒记一次位置，异常退出/断电也能续播。</summary>
+    private void TrackHistory(long time, long length)
+    {
+        var item = SelectedMedia;
+        if (item is null || !item.IsPlayable || time <= 0)
+            return;
+        if (lastHistoryRecordSeconds >= 0 && Math.Abs(time - lastHistoryRecordSeconds) < 10)
+            return;
+        lastHistoryRecordSeconds = time;
+        historyService.Record(item.Uri, item.Name, time, length > 0 ? length : LengthSeconds);
+    }
+
+    // ================= 字幕 =================
+
+    /// <summary>加载外挂字幕并立即切到该轨（SRT/ASS/SSA/VTT，由 VLC 自己渲染）。</summary>
+    private void LoadSubtitleFile()
+    {
+        var path = fileDialogService.OpenSubtitleFile();
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        if (playbackService.AddExternalSubtitle(path))
+        {
+            SubtitleStatus = L("StatusSubtitleLoaded", Path.GetFileName(path));
+            StatusText = SubtitleStatus;
+            OnPropertyChanged(nameof(SubtitleTracks));
+        }
+        else
+        {
+            StatusText = L("StatusSubtitleLoadFail");
+        }
+    }
+
+    private void SetSubtitleTrack(int id)
+    {
+        playbackService.SetSubtitleTrack(id);
+        StatusText = id < 0 ? L("StatusSubtitleTrackOff") : L("StatusSubtitleTrack", id);
+    }
+
+    /// <summary>字幕延迟微调，单位毫秒（负数表示字幕提前）。</summary>
+    private void ShiftSubtitleDelay(int deltaMs)
+    {
+        var next = Math.Clamp(playbackService.SubtitleDelayMs + deltaMs, -30000, 30000);
+        playbackService.SubtitleDelayMs = next;
+        SubtitleDelayText = L("SubtitleDelayValue", next / 1000.0);
+        StatusText = SubtitleDelayText;
+    }
+
+    /// <summary>加载第二条字幕：主字幕由 VLC 渲染，这条叠加在画面上，两者并存。</summary>
+    private void LoadSecondarySubtitle()
+    {
+        var path = fileDialogService.OpenSubtitleFile();
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        if (!secondarySubtitle.Load(path))
+        {
+            StatusText = L("StatusSubtitleLoadFail");
+            return;
+        }
+
+        IsSecondarySubtitleOn = true;
+        SecondarySubtitleInfo = L("SecondarySubtitleInfo", secondarySubtitle.FileName, secondarySubtitle.CueCount);
+        SecondarySubtitleText = secondarySubtitle.TextAt(Math.Max(0, playbackService.Time)) ?? string.Empty;
+        OnPropertyChanged(nameof(HasSecondarySubtitle));
+        OnPropertyChanged(nameof(SecondarySubtitleName));
+        StatusText = SecondarySubtitleInfo;
+    }
+
+    private void ClearSecondarySubtitle()
+    {
+        secondarySubtitle.Unload();
+        SecondarySubtitleText = string.Empty;
+        IsSecondarySubtitleOn = false;
+        SecondarySubtitleInfo = string.Empty;
+        OnPropertyChanged(nameof(HasSecondarySubtitle));
+        OnPropertyChanged(nameof(SecondarySubtitleName));
+        StatusText = L("SecondarySubtitleCleared");
+    }
+
+    private void SyncSecondarySubtitle(long seconds)
+    {
+        if (!IsSecondarySubtitleOn || !secondarySubtitle.IsLoaded)
+            return;
+        var text = secondarySubtitle.TextAt(seconds) ?? string.Empty;
+        if (text != SecondarySubtitleText)
+            SecondarySubtitleText = text;
+    }
+
+    // ================= 音频 =================
+
+    /// <summary>保存并重建内核让均衡器/音量标准化生效，重建后回到原进度。</summary>
+    private void ApplyAudioSettings()
+    {
+        settingsService.EqEnabled = EqEnabled;
+        settingsService.EqPreset = Math.Clamp(SelectedEqPresetIndex, 0, EqProfiles.Count - 1);
+        settingsService.VolumeNormalize = VolumeNormalize;
+        settingsService.Save();
+
+        if (!IsRuntimeReady)
+        {
+            StatusText = L("StatusAudioSaved");
+            return;
+        }
+
+        var wasPlaying = SelectedMedia is not null && IsPlaying;
+        var resumeMedia = SelectedMedia;
+        var position = playbackService.Time;
+        SaveHistoryPosition();
+        playbackService.Stop();
+        playbackService.Initialize(RuntimePath, playbackService.DecodeMode, SelectedGpuIndex,
+            EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
+        PlaybackReady?.Invoke();
+
+        if (wasPlaying && resumeMedia is not null)
+        {
+            playbackService.Play(resumeMedia);
+            ResumeAt(position);
+        }
+
+        var presetName = EqEnabled
+            ? EqPresetNames[Math.Clamp(SelectedEqPresetIndex, 0, EqPresetNames.Count - 1)]
+            : L("Off");
+        StatusText = L("StatusAudioApplied", presetName, VolumeNormalize ? L("On") : L("Off"));
+    }
+
+    // ================= 继续观看（右栏面板） =================
+
+    /// <summary>切到播放列表视图；顺手收起「继续观看」，三面板互斥。</summary>
+    private void ToggleQueue()
+    {
+        IsQueuePanelOpen = !IsQueuePanelOpen;
+        if (IsQueuePanelOpen)
+            IsHistoryPanelOpen = false;
+    }
+
+    /// <summary>打开/收起「继续观看」。打开时收起播放列表，三个面板互斥。</summary>
+    private void ToggleHistory()
+    {
+        IsHistoryPanelOpen = !IsHistoryPanelOpen;
+        if (!IsHistoryPanelOpen)
+            return;
+
+        IsQueuePanelOpen = false;
+        RefreshHistoryItems();
+    }
+
+    /// <summary>
+    /// 重建「继续观看」列表。只在打开面板、停止播放、增删清空后调用；
+    /// 播放中不跟着 10 秒一次的断点写入刷新，避免列表重建把滚动位置顶掉。
+    /// </summary>
+    private void RefreshHistoryItems()
+    {
+        ContinueWatchingItems.Clear();
+        foreach (var entry in historyService.Recent(20))
+        {
+            string meta;
+            if (entry.DurationSeconds > 0)
+            {
+                var remaining = Math.Max(0, entry.DurationSeconds - entry.PositionSeconds);
+                meta = L("HistoryMeta", entry.ProgressPercent,
+                    FormatTime(entry.PositionSeconds), FormatTime(remaining));
+            }
+            else
+            {
+                meta = L("HistoryMetaUnknown", FormatTime(entry.PositionSeconds));
+            }
+
+            ContinueWatchingItems.Add(new ContinueWatchingItem(entry, meta));
+        }
+
+        IsHistoryEmpty = ContinueWatchingItems.Count == 0;
+        OnPropertyChanged(nameof(HistoryCountText));
+    }
+
+    /// <summary>点击条目直接续播：走与「打开本地文件」相同的单条序列，ArmResume 会自动跳回断点。</summary>
+    private async Task ResumeFromHistoryAsync(ContinueWatchingItem? item)
+    {
+        if (item is null)
+            return;
+
+        var entry = item.Entry;
+        var isNetwork = item.IsNetworkUri;
+        await PlayMediaAsync(new MediaItem
+        {
+            Name = entry.Name,
+            Meta = L("HistoryResumeMeta", FormatTime(entry.PositionSeconds)),
+            Source = isNetwork ? L("NetworkSource") : L("LocalSource"),
+            Uri = entry.Uri
+        }, isNetwork ? PlaybackContext.Url : PlaybackContext.Local);
+
+        if (IsHistoryPanelOpen)
+            RefreshHistoryItems();
+    }
+
+    /// <summary>× 删单条：只删断点，不删文件。</summary>
+    private void RemoveHistoryEntry(ContinueWatchingItem? item)
+    {
+        if (item is null)
+            return;
+
+        historyService.ClearPosition(item.Entry.Uri);
+        RefreshHistoryItems();
+        StatusText = L("StatusHistoryRemoved", item.Name);
+    }
+
+    /// <summary>清空全部断点：沿用播放列表的两段式确认（5 秒未确认自动复位）。</summary>
+    private void ClearHistory()
+    {
+        if (!IsHistoryClearConfirming)
+        {
+            IsHistoryClearConfirming = true;
+            StatusText = L("StatusClearConfirm");
+            historyClearTimer?.Stop();
+            historyClearTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            historyClearTimer.Tick += (_, _) => ResetHistoryClearConfirm();
+            historyClearTimer.Start();
+            return;
+        }
+
+        ResetHistoryClearConfirm();
+        historyService.Clear();
+        RefreshHistoryItems();
+        StatusText = L("StatusHistoryCleared");
+    }
+
+    private void ResetHistoryClearConfirm()
+    {
+        historyClearTimer?.Stop();
+        IsHistoryClearConfirming = false;
+    }
+
+    // ================= 文件关联 / 外部打开 =================
+
+    /// <summary>把已声明的扩展名默认程序指向本播放器（写 HKCU，随时可撤销）。</summary>
+    private void SetDefaultPlayer()
+    {
+        try
+        {
+            fileAssociationService.SetDefault(true);
+        }
+        catch (Exception ex)
+        {
+            StatusText = L("StatusAssocError", ex.Message);
+            return;
+        }
+
+        IsDefaultPlayer = true;
+        StatusText = L("StatusAssocDefaultOn");
+    }
+
+    /// <summary>撤销默认：只删自己写过的值，原本指向别的播放器的扩展名保持不动。</summary>
+    private void ClearDefaultPlayer()
+    {
+        try
+        {
+            fileAssociationService.SetDefault(false);
+        }
+        catch (Exception ex)
+        {
+            StatusText = L("StatusAssocError", ex.Message);
+            return;
+        }
+
+        IsDefaultPlayer = false;
+        StatusText = L("StatusAssocCleared");
+    }
+
+    /// <summary>
+    /// 从外部路径打开媒体（双击文件、命令行参数）。
+    /// 内核还没就绪时（首次启动正在下载 libVLC）先记下来，InitializeAsync 完成后自动开播，
+    /// 否则这时点开的文件会被直接丢掉。
+    /// </summary>
+    public async Task OpenPathAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        pendingOpenPath = path;
+        if (!IsRuntimeReady)
+            return;
+
+        await PlayPendingPathAsync();
+    }
+
+    private async Task PlayPendingPathAsync()
+    {
+        var path = pendingOpenPath;
+        if (path is null)
+            return;
+
+        pendingOpenPath = null;
+        await PlayMediaAsync(new MediaItem
+        {
+            Name = Path.GetFileName(path),
+            Meta = L("LocalFileMeta"),
+            Source = L("LocalSource"),
+            Uri = path
+        }, PlaybackContext.Local);
     }
 
     private async Task DownloadSubtitleModelAsync()

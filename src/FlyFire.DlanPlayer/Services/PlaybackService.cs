@@ -11,6 +11,14 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     private static readonly object CoreLock = new();
     private static bool coreInitialized;
 
+    /// <summary>硬解回退链：d3d11va → dxva2 → 软解。auto 失败直接落软解（再猜一次容易白等）。</summary>
+    private static readonly Dictionary<string, string> FallbackChain = new()
+    {
+        ["d3d11va"] = "dxva2",
+        ["dxva2"] = "none",
+        ["auto"] = "none"
+    };
+
     private LibVLC? libVlc;
     private MediaPlayer? mediaPlayer;
     private int volume = 70;
@@ -22,16 +30,42 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     public event Action<long, long>? TimeChanged;
     public event Action? EndReached;
 
+    /// <summary>硬解失败自动降级后触发（参数为新的解码模式），供界面同步设置并提示。</summary>
+    public event Action<string>? DecodeFallback;
+
     private string libraryPath = string.Empty;
     private string decodeMode = "auto";
     private int gpuAdapterIndex = -1;
     private string[] currentArgs = [];
 
+    // 均衡器与音量标准化：libVLC 的 audio-filter 是实例级参数，改动需重建内核
+    private bool eqEnabled;
+    private int eqPresetIndex;
+    private bool volumeNormalize;
+    private Equalizer? currentEqualizer;
+
+    // 硬解回退 / 重建后回跳位置所需的上下文
+    private string lastUri = string.Empty;
+    private string lastSlave = string.Empty;
+    private int fallbackAttempts;
+    private int fallbackBusy;
+    private System.Threading.Timer? videoWatchdog;
+    private System.Threading.Timer? restoreTimer;
+
     /// <summary>当前生效的解码参数描述，供界面显示。</summary>
     public string DecodeInfo => $"avcodec-hw={decodeMode}" +
         (gpuAdapterIndex >= 0 ? $" · adapter={gpuAdapterIndex}" : " · adapter=自动");
 
-    public void Initialize(string libraryPath, string decodeMode = "auto", int gpuAdapterIndex = -1)
+    /// <summary>当前解码模式（硬解回退后会变），供界面同步。</summary>
+    public string DecodeMode => decodeMode;
+
+    public void Initialize(
+        string libraryPath,
+        string decodeMode = "auto",
+        int gpuAdapterIndex = -1,
+        bool eqEnabled = false,
+        int eqPresetIndex = 0,
+        bool volumeNormalize = false)
     {
         if (string.IsNullOrWhiteSpace(libraryPath))
             return;
@@ -39,6 +73,9 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         this.libraryPath = libraryPath;
         this.decodeMode = string.IsNullOrWhiteSpace(decodeMode) ? "auto" : decodeMode;
         this.gpuAdapterIndex = gpuAdapterIndex;
+        this.eqEnabled = eqEnabled;
+        this.eqPresetIndex = eqPresetIndex;
+        this.volumeNormalize = volumeNormalize;
 
         lock (CoreLock)
         {
@@ -49,12 +86,15 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             }
         }
 
-        // 已初始化时：解码参数未变则跳过，变了则重建内核后立即生效
+        // 已初始化时：解码/音频参数未变则跳过，变了则重建内核后立即生效
         if (mediaPlayer is not null)
         {
             var args = BuildArgs();
             if (args.SequenceEqual(currentArgs))
+            {
+                ApplyEqualizer();
                 return;
+            }
             RebuildCore();
             return;
         }
@@ -62,9 +102,31 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         BuildCore();
     }
 
-    /// <summary>按当前设置重建 LibVLC + MediaPlayer（切换解码器/显卡后立即生效）。</summary>
+    /// <summary>按当前设置重建 LibVLC + MediaPlayer（切换解码器/显卡/音频滤镜后立即生效）。</summary>
     private void RebuildCore()
     {
+        DisarmWatchdog();
+        try
+        {
+            // 先停，再拆内核：libVLC 的 Dispose 会等解码线程退出，边播边拆容易卡住
+            mediaPlayer?.Stop();
+        }
+        catch
+        {
+            // 已停止或内核异常时忽略
+        }
+
+        try
+        {
+            mediaPlayer?.UnsetEqualizer();
+        }
+        catch
+        {
+            // 内核重建路径上的 unset 失败无需处理
+        }
+
+        currentEqualizer?.Dispose();
+        currentEqualizer = null;
         mediaPlayer?.Dispose();
         libVlc?.Dispose();
         mediaPlayer = null;
@@ -94,6 +156,10 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             StateChanged?.Invoke();
             EndReached?.Invoke();
         };
+        // 解码/输出直接报错时立刻降级，不用等看门狗
+        mediaPlayer.EncounteredError += (_, _) => RequestFallback("encountered-error");
+
+        ApplyEqualizer();
     }
 
     private string[] BuildArgs()
@@ -124,7 +190,51 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             args.Add($"--direct3d11-adapter={gpuAdapterIndex}");
         }
 
+        // 音频滤镜：均衡器与音量标准化都在 filter 链上，未启用时不加，避免影响原始音质
+        var filters = new List<string>();
+        if (eqEnabled)
+            filters.Add("equalizer");
+        if (volumeNormalize)
+            filters.Add("normvol");
+        if (filters.Count > 0)
+            args.Add($"--audio-filter={string.Join(',', filters)}");
+        if (volumeNormalize)
+            args.Add("--norm-max-level=2.0");
+
         return args.ToArray();
+    }
+
+    /// <summary>把当前均衡器预设挂到 MediaPlayer；关闭时解除，恢复原声。</summary>
+    private void ApplyEqualizer()
+    {
+        if (mediaPlayer is null)
+            return;
+
+        try
+        {
+            if (!eqEnabled)
+            {
+                mediaPlayer.UnsetEqualizer();
+                currentEqualizer?.Dispose();
+                currentEqualizer = null;
+                return;
+            }
+
+            var profile = EqProfiles.ByIndex(eqPresetIndex);
+            var equalizer = new Equalizer();
+            equalizer.SetPreamp(profile.Preamp);
+            var bands = Math.Min(profile.Amps.Length, (int)equalizer.BandCount);
+            for (var i = 0; i < bands; i++)
+                equalizer.SetAmp(profile.Amps[i], (uint)i);
+
+            currentEqualizer?.Dispose();
+            currentEqualizer = equalizer;
+            mediaPlayer.SetEqualizer(equalizer);
+        }
+        catch
+        {
+            // 某些输出模块不支持均衡器，静默降级为原声
+        }
     }
 
     public void Play(MediaItem item)
@@ -138,11 +248,18 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         PlayFile(item.Uri, item.SlaveUri);
     }
 
-    public void PlayFile(string path, string slavePath = "")
+    public void PlayFile(string path, string slavePath = "") => StartMedia(path, slavePath, resetFallback: true);
+
+    private void StartMedia(string path, string slavePath, bool resetFallback)
     {
         if (!IsInitialized || libVlc is null || mediaPlayer is null ||
             string.IsNullOrWhiteSpace(path))
             return;
+
+        lastUri = path;
+        lastSlave = slavePath ?? string.Empty;
+        if (resetFallback)
+            fallbackAttempts = 0;
 
         // 不再在 UI 线程同步 Stop + Dispose：libVLC 的 Stop()/Dispose() 会等待解码线程退出，
         // 网络流/大文件切换时可能长时间阻塞 UI；MediaPlayer.Media setter 自身会释放旧 Media，
@@ -153,7 +270,112 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             media.AddOption($":input-slave={slavePath}");
         mediaPlayer.Media = media;
         mediaPlayer.Play();
+        ArmWatchdog();
         StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 开播后 6 秒检查一次视频输出：只有“存在视频轨却一个都没选中”才判定为硬解/渲染失败。
+    /// 纯音频文件 VideoTrackCount 为 0，不会误触发。
+    /// </summary>
+    private void ArmWatchdog()
+    {
+        DisarmWatchdog();
+        videoWatchdog = new System.Threading.Timer(_ =>
+        {
+            try
+            {
+                var player = mediaPlayer;
+                if (player is null)
+                    return;
+
+                var videoFailed = player.VideoTrackCount > 0 && player.VideoTrack < 0;
+                var errored = player.State == VLCState.Error;
+                if (videoFailed || errored)
+                    RequestFallback(videoFailed ? "no-video-track" : "state-error");
+            }
+            catch
+            {
+                // 看门狗自身异常不影响播放
+            }
+        }, null, TimeSpan.FromSeconds(6), Timeout.InfiniteTimeSpan);
+    }
+
+    private void DisarmWatchdog()
+    {
+        videoWatchdog?.Dispose();
+        videoWatchdog = null;
+    }
+
+    /// <summary>把回退动作切到 UI 线程执行：重建内核会持有窗口/渲染资源，跨线程操作不安全。</summary>
+    private void RequestFallback(string reason)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            TryFallback(reason);
+        else
+            dispatcher.BeginInvoke(() => TryFallback(reason));
+    }
+
+    /// <summary>
+    /// 硬解失败降级：按 FallbackChain 取下一档，重建内核后回到原播放点继续。
+    /// 每个媒体最多降两档（d3d11va→dxva2→none），到软解后不再重试，避免死循环。
+    /// </summary>
+    private void TryFallback(string reason)
+    {
+        if (Interlocked.Exchange(ref fallbackBusy, 1) == 1)
+            return;
+
+        try
+        {
+            if (mediaPlayer is null || string.IsNullOrWhiteSpace(lastUri))
+                return;
+            if (fallbackAttempts >= 2)
+                return;
+
+            var current = decodeMode.ToLowerInvariant();
+            if (!FallbackChain.TryGetValue(current, out var next) || next == current)
+                return;
+
+            fallbackAttempts++;
+            var resumeSeconds = ToSeconds(mediaPlayer.Time);
+            AppLog.Write($"硬解回退：{reason}，{current} → {next}，回到 {resumeSeconds}s");
+            decodeMode = next;
+            RebuildCore();
+            DecodeFallback?.Invoke(next);
+            StartMedia(lastUri, lastSlave, resetFallback: false);
+            ScheduleSeek(resumeSeconds);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"硬解回退失败（保持当前模式）：{ex.Message}");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref fallbackBusy, 0);
+        }
+    }
+
+    /// <summary>重建后跳回原位置：VLC 起播需要一点时间，900ms 后再 Seek。</summary>
+    private void ScheduleSeek(long seconds)
+    {
+        if (seconds <= 2)
+            return;
+
+        restoreTimer?.Dispose();
+        restoreTimer = new System.Threading.Timer(_ =>
+        {
+            try
+            {
+                if (mediaPlayer is not null)
+                    mediaPlayer.Time = seconds * 1000;
+                TimeChanged?.Invoke(seconds, ToSeconds(mediaPlayer?.Length ?? 0));
+            }
+            catch
+            {
+                // 位置回跳失败时从头播，不影响功能
+            }
+        }, null, TimeSpan.FromMilliseconds(900), Timeout.InfiniteTimeSpan);
     }
 
     public void PlayPause()
@@ -173,6 +395,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     {
         if (mediaPlayer is null)
             return;
+        DisarmWatchdog();
         mediaPlayer.Stop();
         ReleaseMedia();
         TimeChanged?.Invoke(0, 0);
@@ -302,8 +525,66 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         }
     }
 
+    /// <summary>运行中加载外挂字幕（SRT/ASS/VTT 均可，VLC 自行渲染），并立即切到该轨。</summary>
+    public bool AddExternalSubtitle(string path)
+    {
+        if (mediaPlayer is null || string.IsNullOrWhiteSpace(path))
+            return false;
+
+        try
+        {
+            return mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(path).AbsoluteUri, true);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>当前可选字幕轨：-1 为关闭，其余为内嵌轨或已加载的外挂轨。</summary>
+    public IReadOnlyList<SubtitleTrackOption> GetSubtitleTracks()
+    {
+        if (mediaPlayer is null)
+            return [new SubtitleTrackOption(-1, "关闭")];
+
+        var result = new List<SubtitleTrackOption> { new(-1, "关闭") };
+        try
+        {
+            foreach (var track in mediaPlayer.SpuDescription)
+                result.Add(new SubtitleTrackOption(track.Id, track.Name));
+        }
+        catch
+        {
+            // 轨道枚举失败时只保留“关闭”
+        }
+        return result;
+    }
+
+    public void SetSubtitleTrack(int id)
+    {
+        if (mediaPlayer is not null)
+            mediaPlayer.SetSpu(id);
+    }
+
+    /// <summary>当前选中字幕轨（-1 = 关闭）。</summary>
+    public int SubtitleTrack => mediaPlayer?.Spu ?? -1;
+
+    /// <summary>字幕延迟（毫秒，正数表示字幕晚出现）。</summary>
+    public long SubtitleDelayMs
+    {
+        get => mediaPlayer?.SpuDelay ?? 0;
+        set
+        {
+            if (mediaPlayer is not null)
+                mediaPlayer.SetSpuDelay(value);
+        }
+    }
+
     public void Dispose()
     {
+        DisarmWatchdog();
+        restoreTimer?.Dispose();
+        currentEqualizer?.Dispose();
         mediaPlayer?.Dispose();
         libVlc?.Dispose();
     }

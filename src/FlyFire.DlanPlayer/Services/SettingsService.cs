@@ -92,6 +92,30 @@ public sealed class SettingsService : ISettingsService
         set => data.Language = value;
     }
 
+    public bool ResumePlayback
+    {
+        get => data.ResumePlayback;
+        set => data.ResumePlayback = value;
+    }
+
+    public bool EqEnabled
+    {
+        get => data.EqEnabled;
+        set => data.EqEnabled = value;
+    }
+
+    public int EqPreset
+    {
+        get => data.EqPreset;
+        set => data.EqPreset = value;
+    }
+
+    public bool VolumeNormalize
+    {
+        get => data.VolumeNormalize;
+        set => data.VolumeNormalize = value;
+    }
+
     public void Save()
     {
         try
@@ -124,6 +148,7 @@ public sealed class SettingsService : ISettingsService
                     loaded.BrowsePageSize = Clamp(loaded.BrowsePageSize, 100, 5000, 1000);
                     loaded.SubtitleFontSize = Clamp(loaded.SubtitleFontSize, 12, 48, 20);
                     loaded.PlayMode = Math.Clamp(loaded.PlayMode, 0, 3);
+                    loaded.EqPreset = Math.Clamp(loaded.EqPreset, 0, 5);
                     return loaded;
                 }
             }
@@ -152,5 +177,9 @@ public sealed class SettingsService : ISettingsService
         public int PlayMode { get; set; } = 0;
         public int ThemeColor { get; set; } = 0;
         public string Language { get; set; } = "auto";
+        public bool ResumePlayback { get; set; } = true;
+        public bool EqEnabled { get; set; } = false;
+        public int EqPreset { get; set; } = 0;
+        public bool VolumeNormalize { get; set; } = false;
     }
 }

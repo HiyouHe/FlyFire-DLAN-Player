@@ -32,7 +32,7 @@
             <StackPanel Grid.Row="1" Margin="28,24">
                 <TextBlock Text="{DynamicResource AppTitle}" FontSize="18"
                            Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,12"/>
-                <TextBlock Text="{Binding VersionText, StringFormat=版本 {0}}" Margin="0,0,0,8"/>
+                <TextBlock Text="{Binding VersionText}" Margin="0,0,0,8"/>
                 <TextBlock Text="{DynamicResource AboutDesc}"
                            TextWrapping="Wrap" Margin="0,0,0,16"
                            Foreground="{StaticResource Text2Brush}"/>
