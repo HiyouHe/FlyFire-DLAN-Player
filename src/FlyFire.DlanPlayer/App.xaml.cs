@@ -20,6 +20,25 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 安装器调用：只做注册表接管（默认关联全部媒体格式）然后退出，不弹主窗口。
+        // 必须在建窗口之前处理，否则安装向导会闪一下界面。
+        if (e.Args.Any(a => string.Equals(a, "--register-defaults", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                var association = new FileAssociationService();
+                var taken = association.TakeOverAll();
+                AppLog.Write($"安装程序请求接管默认关联：已接管 {taken} 个扩展名");
+                Shutdown(taken > 0 ? 0 : 1);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"接管默认关联失败：{ex.Message}");
+                Shutdown(1);
+            }
+            return;
+        }
+
         DispatcherUnhandledException += (_, args) =>
         {
             WriteCrashLog(args.Exception.ToString());

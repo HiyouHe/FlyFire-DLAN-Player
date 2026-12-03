@@ -166,9 +166,13 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             TimeChanged?.Invoke(ToSeconds(player.Time), ToSeconds(e.Length));
         mediaPlayer.Playing += (_, _) =>
         {
-            // 音频输出设备必须在音频输出创建之后才生效：起播前调用 libvlc_audio_output_device_set
-            // 多半返回 -1 被静默忽略（用户表现为"选了设备没反应"），所以每次起播都重放一次。
-            ApplyAudioDevice(player);
+            // 音频输出设备必须在音频输出创建之后才生效，但**绝不能在 libVLC 的事件线程上同步调用**：
+            // libvlc_audio_output_device_set 内部要等音频输出线程，而音频输出线程此刻
+            // 正在等这个事件回调返回 → 直接死锁。表现是状态一直是 Playing、
+            // 进度永远停在 0、画面黑/白、之后暂停/拖动全部卡住（本机 libvlc 3.0.21 已实测复现）。
+            // 只有用户真的选了设备才需要重放一次，且丢到线程池延后执行。
+            if (!string.IsNullOrWhiteSpace(desiredAudioDevice))
+                QueueAudioDeviceApply(player);
             StateChanged?.Invoke();
         };
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
@@ -335,16 +339,43 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         {
             try { mediaPlayer.SetSpu(desiredSpu); } catch { /* 轨道尚未就绪 */ }
         }
-        if (!string.IsNullOrEmpty(desiredAudioDevice))
-            ApplyAudioDevice(mediaPlayer);
+        // 音频设备不在这里同步下发：起播前下发既可能阻塞，又会被 libvlc 忽略，
+        // 统一交给 Playing 事件里的 QueueAudioDeviceApply（延后到音频输出建好之后）。
         ArmWatchdog();
         StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 延后在线程池上应用音频输出设备，供 Playing 事件使用。
+    /// Playing 回调跑在 libVLC 自己的事件线程上，在那条线程里同步调 SetOutputDevice 会死锁
+    /// （要等音频输出线程，而对方在等这个回调返回）；换线程 + 稍等一会儿让音频输出真正建好。
+    /// </summary>
+    private void QueueAudioDeviceApply(MediaPlayer player)
+    {
+        var expected = player;
+        var token = stateGeneration;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(200).ConfigureAwait(false);
+                // 期间换片/重建内核/换设备都会改变代次或实例，此时不要再去碰旧播放器
+                if (token != stateGeneration || !ReferenceEquals(mediaPlayer, expected))
+                    return;
+                ApplyAudioDevice(expected);
+            }
+            catch
+            {
+                // 设备被拔出/枚举名变化：保持系统默认输出，不影响播放
+            }
+        });
     }
 
     /// <summary>
     /// 把指定的音频输出设备应用到播放器。起播前和起播后各调一次：
     /// libVLC 只有在音频输出已经建好时才会真正接受设备切换。
     /// desiredAudioDevice 为空表示"系统默认"，同样要下发一次以撤销之前的指定设备。
+    /// 注意：只能在非 libVLC 事件线程上调用。
     /// </summary>
     private void ApplyAudioDevice(MediaPlayer? player)
     {
@@ -627,7 +658,23 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         if (mediaPlayer is null)
             return;
 
-        ApplyAudioDevice(mediaPlayer);
+        // 用户主动切换设备：同样不在调用线程上同步下发（这条路径可能落在 libVLC 事件回调链上），
+        // 也不能阻塞 UI。desiredAudioDevice 为空时要下发 "" 才能撤销之前的指定设备。
+        var player = mediaPlayer;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(120).ConfigureAwait(false);
+                if (!ReferenceEquals(mediaPlayer, player))
+                    return;
+                ApplyAudioDevice(player);
+            }
+            catch
+            {
+                // 忽略：保持当前输出设备
+            }
+        });
     }
 
     public float Rate

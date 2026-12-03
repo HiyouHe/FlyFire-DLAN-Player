@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 
@@ -20,15 +19,24 @@ public sealed class FileAssociationService : IFileAssociationService
     private const string ProgIdKey = @"Software\Classes\" + ProgId;
 
     /// <summary>
-    /// 声明支持的扩展名。范围对齐 libVLC 3.0.21 的解复用器覆盖面，
-    /// 并与「打开本地文件」对话框的过滤器保持同一份清单，避免两处各说一套。
+    /// 视频扩展名（覆盖 libVLC 3.0.21 常见解复用器 + 国内常见的 rmvb/divx/mxf 等）。
+    /// 安装器与卸载脚本里的清单必须与这里一致。
     /// </summary>
-    private static readonly string[] MediaExtensions =
+    public static readonly string[] VideoExtensions =
     [
-        ".mp4", ".mkv", ".avi", ".mov", ".flv", ".f4v", ".ts", ".m2ts", ".mts", ".webm",
-        ".wmv", ".asf", ".mpg", ".mpeg", ".vob", ".rmvb", ".rm", ".3gp", ".ogv", ".divx",
+        ".mp4", ".m4v", ".mkv", ".avi", ".mov", ".qt", ".flv", ".f4v", ".ts", ".m2ts", ".mts",
+        ".webm", ".wmv", ".asf", ".mpg", ".mpeg", ".mpe", ".m1v", ".m2v", ".mp2v", ".vob",
+        ".rmvb", ".rm", ".3gp", ".3g2", ".ogv", ".divx", ".mxf", ".wtv", ".dvr-ms", ".amv"
+    ];
+
+    /// <summary>音频扩展名。</summary>
+    public static readonly string[] AudioExtensions =
+    [
         ".mp3", ".flac", ".aac", ".wav", ".m4a", ".opus", ".ogg", ".wma", ".ape", ".m3u", ".m3u8"
     ];
+
+    /// <summary>本播放器声明支持的全部扩展名（视频在前，音频在后）。</summary>
+    private static readonly string[] MediaExtensions = [.. VideoExtensions, .. AudioExtensions];
 
     public IReadOnlyList<string> Extensions => MediaExtensions;
 
@@ -143,38 +151,105 @@ public sealed class FileAssociationService : IFileAssociationService
             return;
         }
 
-        try
-        {
-            foreach (var ext in MediaExtensions)
-            {
-                using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext);
-                var current = key.GetValue(null) as string;
-                if (string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
-                    continue;
+        TakeOverAll();
+    }
 
-                // 记下原默认程序，取消默认时原样还回去（用户不必再去系统设置里重选）
-                Backup(ext, current);
-                key.SetValue(null, ProgId);
-            }
-        }
-        catch (Exception ex)
-        {
-            AppLog.Write($"设为默认播放器失败：{ex.Message}");
-        }
+    /// <summary>
+    /// 把全部媒体扩展名的默认程序接管到本播放器，并在系统中登记「默认应用」条目。
+    /// Win10/11 真正生效的是 HKCU\...\FileExts\.ext\UserChoice（带哈希，程序无法伪造），
+    /// 但它可以被删除——删掉后系统回落到 HKCU\Software\Classes\.ext 的默认值（我们写的 ProgId）。
+    /// 所以这里做三件事：写类默认值 → 清掉指向别的程序的 UserChoice → 登记 Capabilities
+    /// （让本程序出现在「默认应用 → 按应用设置默认值」里，用户可以一键全部改回）。
+    /// 返回成功接管的扩展名数量。
+    /// </summary>
+    public int TakeOverAll()
+    {
+        Register();
+        RegisterCapabilities();
 
-        // Win10/11 的 UserChoice 带哈希，第三方程序写不了，直接改类默认值不生效。
-        // 与其让用户以为设置成功，不如老实把系统「默认应用」页打开，让他在系统界面里选。
-        if (OperatingSystem.IsWindowsVersionAtLeast(10))
+        var taken = 0;
+        foreach (var ext in MediaExtensions)
         {
             try
             {
-                Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
-                OpenedSystemSettings = true;
+                using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext))
+                {
+                    var current = key.GetValue(null) as string;
+                    if (!string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 记下原默认程序，撤销默认时原样还回去
+                        Backup(ext, current);
+                        key.SetValue(null, ProgId);
+                    }
+                }
+
+                if (ClearForeignUserChoice(ext))
+                    taken++;
+                else if (string.Equals(ReadEffectiveDefault(ext), ProgId, StringComparison.OrdinalIgnoreCase))
+                    taken++;
             }
             catch (Exception ex)
             {
-                AppLog.Write($"打开系统默认应用设置失败：{ex.Message}");
+                AppLog.Write($"接管 .{ext.TrimStart('.')} 关联失败：{ex.Message}");
             }
+        }
+
+        AppLog.Write($"默认关联接管完成：{taken}/{MediaExtensions.Length}");
+        return taken;
+    }
+
+    /// <summary>
+    /// 删除阻挠类默认值生效的 UserChoice。
+    /// 已经指向本程序时保留（没必要动），指向别的程序时删除——这是让类默认值生效的唯一途径。
+    /// </summary>
+    private static bool ClearForeignUserChoice(string ext)
+    {
+        var path = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\UserChoice";
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(path))
+            {
+                if (key is null)
+                    return false;
+                if (string.Equals(key.GetValue("ProgId") as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"清理 .{ext.TrimStart('.')} 的 UserChoice 失败（系统可能仍按旧默认程序打开）：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 登记 RegisteredApplications / Capabilities：这样「默认应用」设置页里能按应用一次性
+    /// 把本播放器设为所有格式的默认程序，用户点一次即可覆盖系统残留。
+    /// </summary>
+    private static void RegisterCapabilities()
+    {
+        try
+        {
+            using var capabilities = Registry.CurrentUser.CreateSubKey(@"Software\FlyFireDLANPlayer\Capabilities");
+            capabilities.SetValue("ApplicationName", "FlyFire DLAN Player");
+            capabilities.SetValue("ApplicationDescription", "飞火 DLAN 播放器：本地/局域网媒体播放与投屏");
+            capabilities.SetValue("ApplicationIcon", $"\"{ExecutablePath}\",0");
+
+            using (var fa = capabilities.CreateSubKey("FileAssociations"))
+            {
+                foreach (var ext in MediaExtensions)
+                    fa.SetValue(ext, ProgId);
+            }
+
+            using var registered = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications");
+            registered.SetValue("FlyFire DLAN Player", @"Software\FlyFireDLANPlayer\Capabilities");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"登记默认应用条目失败：{ex.Message}");
         }
     }
 

@@ -27,4 +27,10 @@ public interface IFileAssociationService
 
     /// <summary>把这些扩展名的默认程序指向本播放器（takeOver=true），或撤销自己设过的默认项。</summary>
     void SetDefault(bool takeOver);
+
+    /// <summary>
+    /// 接管全部媒体扩展名的默认程序并登记「默认应用」条目，返回接管的扩展名数量。
+    /// 安装器安装完成后会用 --register-defaults 调用同一条路径。
+    /// </summary>
+    int TakeOverAll();
 }

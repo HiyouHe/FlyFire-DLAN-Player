@@ -10,7 +10,7 @@
     <RootNamespace>FlyFire.DlanPlayer</RootNamespace>
     <!-- 版本号只在这一处维护：AssemblyVersion/FileVersion 由 <Version> 派生，
          避免以前三处手改、漏改导致"关于里 0.0.40、文件属性 0.0.39" -->
-    <Version>0.0.44</Version>
+    <Version>0.0.45</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
     <Product>FlyFire DLAN Player</Product>

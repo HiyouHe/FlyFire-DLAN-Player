@@ -68,6 +68,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+; 默认勾选：安装/升级完成后把视频和音频文件的默认打开方式交给本播放器（安装时也可取消勾选）
+Name: "defaultassoc"; Description: "把视频和音频文件默认交给飞火播放器打开（接管 .mp4/.mkv/.rmvb 等全部支持格式）"; GroupDescription: "文件关联:"
 
 [Files]
 ; 主程序（framework-dependent 发布产物，不含 .pdb）
@@ -83,6 +85,8 @@ Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
 [Run]
+; 接管默认关联：写类默认值 + 清掉指向别的播放器的 UserChoice + 登记「默认应用」条目
+Filename: "{app}\{#AppExeName}"; Parameters: "--register-defaults"; Flags: runhidden waituntilterminated; Tasks: defaultassoc
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -501,10 +505,11 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     // 逐个清掉本程序在扩展名下写的「打开方式」候选值，以及被我们接管的默认值。
-    // 注意：这份清单必须与 FileAssociationService.MediaExtensions 保持一致，
+    // 注意：这份清单必须与 FileAssociationService.VideoExtensions + AudioExtensions 保持一致，
     // 新增格式时两处都要改（安装脚本里没法直接引用 C# 常量）。
-    Exts := ['mp4', 'mkv', 'avi', 'mov', 'flv', 'f4v', 'ts', 'm2ts', 'mts', 'webm',
-             'wmv', 'asf', 'mpg', 'mpeg', 'vob', 'rmvb', 'rm', '3gp', 'ogv', 'divx',
+    Exts := ['mp4', 'm4v', 'mkv', 'avi', 'mov', 'qt', 'flv', 'f4v', 'ts', 'm2ts', 'mts',
+             'webm', 'wmv', 'asf', 'mpg', 'mpeg', 'mpe', 'm1v', 'm2v', 'mp2v', 'vob',
+             'rmvb', 'rm', '3gp', '3g2', 'ogv', 'divx', 'mxf', 'wtv', 'dvr-ms', 'amv',
              'mp3', 'flac', 'aac', 'wav', 'm4a', 'opus', 'ogg', 'wma', 'ape', 'm3u', 'm3u8'];
     for I := 0 to GetArrayLength(Exts) - 1 do
     begin
@@ -523,6 +528,8 @@ begin
           'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.' + Exts[I] + '\UserChoice');
     end;
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\FlyFireDLANPlayer.Media');
+    RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'FlyFire DLAN Player');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\FlyFireDLANPlayer');
     Log('已清理文件关联：ProgId + ' + IntToStr(GetArrayLength(Exts)) + ' 个扩展名');
   end;
 
