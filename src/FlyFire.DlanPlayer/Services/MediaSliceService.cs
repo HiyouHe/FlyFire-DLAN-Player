@@ -50,7 +50,7 @@ public sealed class MediaSliceService : IMediaSliceService
 
         // 只切一段：以前是从当前进度一直切到片尾，2 小时 4K 影片会写出 6~7 GB 临时文件、
         // 等 3 分钟以上，用户以为卡死，电视端也容易拉不动这么大一坨。现在只取窗口内的内容。
-        windowSeconds = Math.Clamp(windowSeconds, 30, 3600);
+        windowSeconds = Math.Clamp(windowSeconds, 10, 3600);
         var stopSeconds = startSeconds + windowSeconds;
 
         var output = Path.Combine(SliceDirectory, $"slice_{Guid.NewGuid():N}.ts");

@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.55** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.56** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,13 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.56 — automatic continuation: cast once, watch through to the end
+
+- New: **when the current 10-minute segment ends, the next one is sliced and cast automatically** — no manual re-cast. The 15-second diagnostic poll reads the receiver position and transport state; when the position reaches the segment end (or the device reports `STOPPED`/`NO_MEDIA_PRESENT`), the next segment is prepared and played, and the status bar says "automatically continued at xxx s on …".
+- New: **casting finishes cleanly at end of file** ("reached the end — casting finished") instead of slicing repeatedly at the tail.
+- Safeguards: no end-of-segment detection within 8 seconds of a cast (some devices report `STOPPED` before `PLAYING`); pressing "Stop casting" or switching devices aborts continuation; failures report "auto-continue failed — press Cast again" and leave the current segment playing.
+- Verified by temporarily shrinking the window to 20 s: `auto-continue: preparing next segment from 1688s` → 33 MB slice → `SetAVTransportURI ok` / `Play ok` → `auto-continue done`, with the TV still playing; after restoring the 600 s window, a normal cast ran with no premature continuation.
 
 ### 0.0.55 — casting: 10-minute slice window, visible progress, receiver probe
 

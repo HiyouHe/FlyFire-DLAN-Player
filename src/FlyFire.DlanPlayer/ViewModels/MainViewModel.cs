@@ -58,6 +58,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>每段投屏切片的最大长度（秒）。整片复制是 4K 投屏写出数 GB、卡住数分钟的根源。</summary>
     private const int CastSliceWindowSeconds = 600;
 
+    // —— 自动接续：本段播完后自动切下一段继续投，直到片尾 ——
+    private string? castingSourceUri;                 // 本次投屏的源文件（本地路径），接续时用它再切片
+    private long castSegmentStartSeconds;             // 当前这段在源文件里的起点
+    private long castSegmentLengthSeconds = CastSliceWindowSeconds;
+    private long castingSourceDurationSeconds;        // 源文件总时长，0 表示未知
+    private DateTime castingSegmentStartedUtc;        // 本段投出时间，用于避免刚投出就被误判为播完
+    private bool autoContinueRunning;
+
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
     private string downloadSourceLabel = string.Empty;
@@ -2155,6 +2163,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             // 起点对齐本地当前进度；之后由用户操作（播放/暂停/拖动）指令同步，不做周期性纠偏
             var startSeconds = Math.Max(0, playbackService.Time);
+            long sourceDurationSeconds = 0;
             var mediaToCast = SelectedMedia;
             if (IsLocalFile(SelectedMedia))
             {
@@ -2186,6 +2195,7 @@ public sealed partial class MainViewModel : ObservableObject
 
                 // libVLC 解析可能等待数秒，放后台线程避免冻结 UI
                 var probe = await Task.Run(() => playbackService.ProbeMedia(SelectedMedia.Uri));
+                sourceDurationSeconds = probe.DurationSeconds;
                 long size = 0;
                 try { size = new FileInfo(shareSource).Length; } catch { }
                 mediaToCast = new MediaItem
@@ -2231,6 +2241,15 @@ public sealed partial class MainViewModel : ObservableObject
             lastCastSlice = slicePath is not null;
             lastCastStartSeconds = startSeconds;
             lastCastShared = sharedUrl is not null;
+
+            // 自动接续所需的上下文：源文件、本段起点/长度、源总时长
+            castingSourceUri = IsLocalFile(SelectedMedia) ? SelectedMedia.Uri : null;
+            castSegmentStartSeconds = startSeconds;
+            castSegmentLengthSeconds = slicePath is not null
+                ? Math.Max(1, mediaToCast.DurationSeconds > 0 ? mediaToCast.DurationSeconds : CastSliceWindowSeconds)
+                : 0;
+            castingSourceDurationSeconds = sourceDurationSeconds;
+            castingSegmentStartedUtc = DateTime.UtcNow;
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
             var prefix = slicePath is not null
@@ -2364,11 +2383,15 @@ public sealed partial class MainViewModel : ObservableObject
                 try
                 {
                     var remote = await castService.GetPositionSecondsAsync(device, token);
+                    var state = await castService.GetTransportStateAsync(device, token);
                     var local = Math.Max(0, playbackService.Time);
                     if (remote is null)
                         CastLog.Write($"巡检：{device.Name} 进度读取失败/不支持（本机 {local}s）— 接收端可能已停止或设备不支持 GetPositionInfo");
                     else
                         CastLog.Write($"巡检：{device.Name} 接收端 {remote}s / 本机 {local}s / 差 {local - remote.Value}s");
+
+                    // 自动接续：本段（10 分钟切片）播完后切下一段继续投，用户只需点一次投屏
+                    await TryAutoContinueAsync(device, remote, state, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -2386,6 +2409,129 @@ public sealed partial class MainViewModel : ObservableObject
         {
             CastLog.Write($"巡检异常（不影响投屏）：{ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 本段播完就自动切下一段继续投。判据：接收端进度到达本段末尾附近，或 DMR 报告 STOPPED/NO_MEDIA_PRESENT。
+    /// 只在「切片投屏 + 有源文件」时生效，刚投出 20 秒内不判定（避免个别设备先报 STOPPED 再 Play）。
+    /// </summary>
+    private async Task TryAutoContinueAsync(
+        DlanDevice device, long? remoteSeconds, string? transportState, CancellationToken token)
+    {
+        if (!IsCasting || autoContinueRunning)
+            return;
+        if (castingSlicePath is null || castingSourceUri is null || castSegmentLengthSeconds <= 0)
+            return;
+        if (DateTime.UtcNow - castingSegmentStartedUtc < TimeSpan.FromSeconds(8))
+            return;
+        if (!ReferenceEquals(castingDevice, device))
+            return;
+
+        var state = transportState?.Trim().ToUpperInvariant();
+        var stopped = state is "STOPPED" or "NO_MEDIA_PRESENT";
+        var nearEnd = remoteSeconds is { } pos && pos >= Math.Max(1, castSegmentLengthSeconds - 2);
+        if (!stopped && !nearEnd)
+            return;
+
+        autoContinueRunning = true;
+        try
+        {
+            await ContinueCastAsync(device, token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            CastLog.Write($"自动接续失败：{ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            autoContinueRunning = false;
+        }
+    }
+
+    /// <summary>切下一段并接着投；已到片尾则结束投屏。</summary>
+    private async Task ContinueCastAsync(DlanDevice device, CancellationToken token)
+    {
+        var nextStart = castSegmentStartSeconds + castSegmentLengthSeconds;
+        if (castingSourceDurationSeconds > 0 && nextStart >= castingSourceDurationSeconds - 2)
+        {
+            CastLog.Write($"自动接续：已到片尾（{nextStart}s / {castingSourceDurationSeconds}s），结束投屏");
+            await StopCastAndClearAsync(L("CastEndedAtEnd"));
+            return;
+        }
+
+        var sourceUri = castingSourceUri!;
+        CastLog.Write($"自动接续：本段播完，准备从 {nextStart}s 切下一段");
+        CastStatusText = L("StatusAutoContinuePreparing", nextStart);
+        StatusText = CastStatusText;
+
+        var sliceMb = 0L;
+        var progress = new Progress<long>(bytes =>
+        {
+            var mb = bytes / 1024 / 1024;
+            if (mb <= sliceMb)
+                return;
+            sliceMb = mb;
+            CastStatusText = L("StatusSliceProgress", mb, CastSliceWindowSeconds / 60);
+            StatusText = CastStatusText;
+        });
+
+        var slicePath = await mediaSliceService.SliceAsync(
+            sourceUri, nextStart, CastSliceWindowSeconds, progress, token);
+        if (slicePath is null)
+        {
+            CastLog.Write("自动接续：切片失败（已回退为不接续），投屏停在本段末尾");
+            CastStatusText = L("StatusAutoContinueFailed");
+            StatusText = CastStatusText;
+            return;
+        }
+
+        var sharedUrl = localMediaShare.ShareFile(slicePath, device.IpAddress);
+        if (string.IsNullOrWhiteSpace(sharedUrl))
+        {
+            CastLog.Write("自动接续：本地共享失败");
+            mediaSliceService.Release(slicePath);
+            CastStatusText = L("StatusAutoContinueFailed");
+            StatusText = CastStatusText;
+            return;
+        }
+
+        long size = 0;
+        try { size = new FileInfo(slicePath).Length; } catch { }
+        var item = new MediaItem
+        {
+            Name = SelectedMedia?.Name ?? Path.GetFileName(sourceUri),
+            Uri = sharedUrl,
+            ObjectId = SelectedMedia?.ObjectId ?? "0",
+            ParentId = SelectedMedia?.ParentId ?? "0",
+            Source = L("LocalSlice"),
+            Meta = SelectedMedia?.Meta ?? string.Empty,
+            DurationSeconds = CastSliceWindowSeconds,
+            SizeBytes = size
+        };
+
+        // 先投新的，成功后再释放上一段的切片与共享
+        await castService.CastAsync(device, item, 0);
+
+        var oldSlice = castingSlicePath;
+        var oldUrl = castingSharedUrl;
+        castingSlicePath = slicePath;
+        castingSharedUrl = sharedUrl;
+        if (!string.IsNullOrEmpty(oldUrl))
+            localMediaShare.Release(oldUrl);
+        if (!string.IsNullOrEmpty(oldSlice))
+            mediaSliceService.Release(oldSlice);
+
+        castSegmentStartSeconds = nextStart;
+        castSegmentLengthSeconds = CastSliceWindowSeconds;
+        lastCastStartSeconds = nextStart;
+        lastCastSlice = true;
+        lastCastShared = true;
+        castingSegmentStartedUtc = DateTime.UtcNow;
+
+        CastLog.Write($"自动接续完成：{device.Name}({device.IpAddress}) 起点={nextStart}s 切片={Path.GetFileName(slicePath)}");
+        CastStatusText = L("CastAutoContinued", nextStart, device.Name) + L("CastNote") + L("LocalFileShared");
+        StatusText = CastStatusText;
     }
 
     /// <summary>用户点「停止投屏」：立即更新本机状态，接收端清空在后台执行。</summary>
