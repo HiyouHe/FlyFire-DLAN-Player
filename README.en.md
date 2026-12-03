@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.52** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.53** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,12 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.53 — dropping a file on the welcome page opened a "can't reach this page" error
+
+- Fixed: **dragging a video onto the welcome page in the centre of the window turned the picture into the browser's "This page can't be displayed" error page.** The welcome page is a WPF `WebBrowser` (IE engine), which ships its own OLE drop target: the dropped file is treated as a URL and navigated to `file:///D:/xxx.mp4`, blocked by security policy and rendered as an error page — our drop handler was never called. The three IE child windows (`Shell Embedding`, `Shell DocObject View`, `Internet Explorer_Server`) now get `RevokeDragDrop` first to drop IE's own target, then our target is registered in its place; the welcome page is static, so removing it has no side effects.
+- Fixed: drop targets are re-taken over after each welcome-page navigation (IE may re-register its own), and if the page ever does get navigated to a local media file it is restored automatically.
+- Improved: dropping a folder is no longer handed to the media pipeline; the status bar says "Folders are not supported; drop a video or audio file".
 
 ### 0.0.52 — drag & drop to play, installer pre-accepts the license, right-click no longer toggles playback
 

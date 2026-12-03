@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Navigation;
 using System.Windows.Threading;
 using FlyFire.DlanPlayer.Models;
 using FlyFire.DlanPlayer.Services;
@@ -58,6 +59,7 @@ public partial class MainWindow : Window
     private LowLevelMouseProc? mouseHookProc;
     private IntPtr mouseHookHandle = IntPtr.Zero;
     private IntPtr mainWindowHandle = IntPtr.Zero;
+    private string? welcomePagePath;
     private DateTime lastVideoDoubleClick = DateTime.MinValue;
     private DateTime lastMouseDownTime = DateTime.MinValue;
     private int lastMouseDownX;
@@ -377,6 +379,8 @@ public partial class MainWindow : Window
     private static bool oleInitialized;
     private SUBCLASSPROC? dropSubclassProc;
     private EnumChildProc? dropEnumProc;
+    private EnumChildProc? ieDropEnumProc;
+    private readonly HashSet<IntPtr> ieDropLogged = new();
 
     private delegate IntPtr SUBCLASSPROC(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam,
         UIntPtr uIdSubclass, IntPtr dwRefData);
@@ -481,6 +485,9 @@ public partial class MainWindow : Window
     [DllImport("ole32.dll")]
     private static extern int RegisterDragDrop(IntPtr hwnd, IOleDropTarget pDropTarget);
 
+    [DllImport("ole32.dll")]
+    private static extern int RevokeDragDrop(IntPtr hwnd);
+
     [DllImport("shell32.dll", SetLastError = true)]
     private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
 
@@ -500,9 +507,15 @@ public partial class MainWindow : Window
     [DllImport("comctl32.dll")]
     private static extern IntPtr DefSubclassProc(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam);
 
-    private void RegisterOleDropTarget(IntPtr hwnd)
+    /// <summary>
+    /// 给某个窗口挂上我们的 OLE 拖放目标。
+    /// force = true 时不去重：IE 内核每次导航后可能重新注册自己的目标，需要反复抢回来。
+    /// </summary>
+    private void RegisterOleDropTarget(IntPtr hwnd, bool force = false)
     {
-        if (hwnd == IntPtr.Zero || oleDropTargets.ContainsKey(hwnd) || oleDropAttempted.Contains(hwnd))
+        if (hwnd == IntPtr.Zero)
+            return;
+        if (!force && (oleDropTargets.ContainsKey(hwnd) || oleDropAttempted.Contains(hwnd)))
             return;
         oleDropAttempted.Add(hwnd);
         try
@@ -518,11 +531,65 @@ public partial class MainWindow : Window
             if (hr == 0)
                 oleDropTargets[hwnd] = target;
             else
-                AppLog.Write($"RegisterDragDrop 失败 hwnd={hwnd} hr=0x{hr:X8}");
+            {
+                oleDropTargets.Remove(hwnd);
+                var clsBuf = new StringBuilder(128);
+                GetClassName(hwnd, clsBuf, clsBuf.Capacity);
+                if (force)
+                    AppLog.Write($"接管拖放失败 hwnd={hwnd} class={clsBuf} hr=0x{hr:X8}");
+                else
+                    AppLog.Write($"RegisterDragDrop 失败 hwnd={hwnd} class={clsBuf} hr=0x{hr:X8}");
+            }
         }
         catch (Exception ex)
         {
             AppLog.Write($"登记 OLE 拖放失败：{ex.Message}");
+        }
+    }
+
+    private static bool IsIeKernelWindow(string className) =>
+        className.Equals("Shell Embedding", StringComparison.OrdinalIgnoreCase) ||
+        className.Equals("Shell DocObject View", StringComparison.OrdinalIgnoreCase) ||
+        className.Equals("Internet Explorer_Server", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 欢迎页是 IE 内核的 WebBrowser，它自带拖放目标，会把拖进去的文件当网址导航
+    /// 变成「无法访问此页」。这里撤掉 IE 的目标，换成我们的，拖拽就回到正常播放路径。
+    /// </summary>
+    private void TakeOverIeDropTargets()
+    {
+        if (mainWindowHandle == IntPtr.Zero)
+            return;
+
+        ieDropEnumProc ??= (h, _) =>
+        {
+            var cls = new StringBuilder(256);
+            GetClassName(h, cls, cls.Capacity);
+            var name = cls.ToString();
+            if (!IsIeKernelWindow(name))
+                return true;
+
+            try
+            {
+                RevokeDragDrop(h);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"RevokeDragDrop 失败（{name}）：{ex.Message}");
+            }
+            RegisterOleDropTarget(h, force: true);
+            if (oleDropTargets.ContainsKey(h) && ieDropLogged.Add(h))
+                AppLog.Write($"已接管欢迎页拖放 hwnd={h} class={name}");
+            return true;
+        };
+
+        try
+        {
+            EnumChildWindows(mainWindowHandle, ieDropEnumProc, IntPtr.Zero);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"接管欢迎页拖放失败：{ex}");
         }
     }
 
@@ -567,6 +634,8 @@ public partial class MainWindow : Window
         {
             AppLog.Write($"登记视频窗口拖放失败：{ex}");
         }
+
+        TakeOverIeDropTargets();
     }
 
     private IntPtr DropSubclassProc(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam,
@@ -623,6 +692,12 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(path) || viewModel is null)
             return;
+        if (Directory.Exists(path))
+        {
+            AppLog.Write($"忽略拖入的文件夹：{path}");
+            StatusHint(viewModel.L("StatusDropFolder"));
+            return;
+        }
         AppLog.Write($"拖入文件：{path}（共 {count} 个）");
         Activate();
         _ = viewModel.OpenPathAsync(path);
@@ -857,8 +932,33 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        WelcomeBrowser.Navigated += WelcomeBrowser_Navigated;
         RefreshWelcomePage();
         viewModel?.InitializeCommand.Execute(null);
+    }
+
+    /// <summary>
+    /// 欢迎页是 IE 内核控件，它自己就能把拖进来的文件当网址导航成一页「无法访问此页」。
+    /// 撤掉它的拖放目标之后应该不会再发生；万一还是被导航走了（例如拖到网页里的可点击区域），
+    /// 这里把欢迎页恢复回来，并把拖放目标重新抢一遍。
+    /// </summary>
+    private void WelcomeBrowser_Navigated(object sender, NavigationEventArgs e)
+    {
+        TakeOverIeDropTargets();
+
+        if (e?.Uri is not { IsFile: true } uri)
+            return;
+
+        var local = uri.LocalPath;
+        var isWelcomePage = !string.IsNullOrEmpty(welcomePagePath) &&
+                            string.Equals(local, welcomePagePath, StringComparison.OrdinalIgnoreCase);
+        var looksLikeHtml = local.EndsWith(".htm", StringComparison.OrdinalIgnoreCase) ||
+                            local.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
+        if (isWelcomePage || looksLikeHtml)
+            return;
+
+        AppLog.Write($"欢迎页被拖放导航到本地文件，已恢复：{local}");
+        RefreshWelcomePage();
     }
 
     /// <summary>
@@ -873,6 +973,7 @@ public partial class MainWindow : Window
             var page = htmlPageService.WriteWelcomePage();
             if (!string.IsNullOrWhiteSpace(page) && File.Exists(page))
             {
+                welcomePagePath = page;
                 WelcomeBrowser.Navigate(new Uri(page));
                 return;
             }
