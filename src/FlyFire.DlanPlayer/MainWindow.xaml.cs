@@ -86,6 +86,8 @@ public partial class MainWindow : Window
 
     // GA_ROOT：取命中窗口的顶层根窗口，用于排除设置/关于等本进程其他窗口的点击
     private const uint GA_ROOT = 2;
+    // GA_ROOTOWNER：全屏/副屏时 libVLC 的画面窗口可能被重挂成主窗口的 owned 弹出窗
+    private const uint GA_ROOTOWNER = 3;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
@@ -201,6 +203,59 @@ public partial class MainWindow : Window
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r))
             return null;
         return new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+    }
+
+    private delegate bool EnumChildWindowProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildWindowProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    /// <summary>
+    /// 枚举主窗口下的子窗口，找出 libVLC 画面窗口，返回它的物理像素矩形（取面积最大的那个）。
+    /// 双击命中判定不再依赖 WPF 的 DIP 几何：副屏、混合 DPI、跨屏拖动后
+    /// TransformToAncestor 可能算偏，而这里和钩子里的鼠标坐标都是物理像素，与屏幕无关。
+    /// </summary>
+    private static Rect? GetVideoSurfacePhysicalRect(IntPtr root)
+    {
+        if (root == IntPtr.Zero)
+            return null;
+
+        Rect? best = null;
+        double bestArea = 0;
+        var cls = new StringBuilder(256);
+        EnumChildWindowProc callback = (child, _) =>
+        {
+            if (!IsWindowVisible(child))
+                return true;
+
+            cls.Clear();
+            GetClassName(child, cls, cls.Capacity);
+            // libVLC 的视频窗口有两层：外层 "VLC video main"、内层 "VLC video output"
+            if (!cls.ToString().StartsWith("VLC video", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (!GetWindowRect(child, out var r))
+                return true;
+
+            double w = r.Right - r.Left;
+            double h = r.Bottom - r.Top;
+            if (w <= 0 || h <= 0)
+                return true;
+
+            if (w * h > bestArea)
+            {
+                bestArea = w * h;
+                best = new Rect(r.Left, r.Top, w, h);
+            }
+            return true;
+        };
+
+        EnumChildWindows(root, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
+        return best;
     }
 
     /// <summary>
@@ -323,17 +378,29 @@ public partial class MainWindow : Window
                 // 几何判定之外再给一条兜底：命中的就是 VLC 画面窗口（或它的 static 宿主）时，
                 // 一定算"点在画面上"。副屏、跨屏拖动、DPI 混合等情况下
                 // TransformToAncestor 算出的矩形偶尔会偏，导致双击画面没反应。
+                // 注意 VLC 在这代 libVLC 里有两层窗口：外层 "VLC video main"、内层 "VLC video output"，
+                // 只匹配 output 会漏掉视频尚未起第一帧时点到的外层，所以按前缀 "VLC video" 匹配。
                 var clsText = cls.ToString();
                 var isVideoSurface =
-                    clsText.StartsWith("VLC video output", StringComparison.OrdinalIgnoreCase) ||
+                    clsText.StartsWith("VLC video", StringComparison.OrdinalIgnoreCase) ||
                     clsText.StartsWith("Static", StringComparison.OrdinalIgnoreCase);
+
+                // 物理像素兜底：点是否落在 libVLC 画面窗口的实际矩形内。
+                // 双屏/混合 DPI 下 hitArea（DIP）可能算偏，这条与屏幕无关。
+                var videoRect = GetVideoSurfacePhysicalRect(mainWindowHandle);
+                var inVideoRect = videoRect is { } vr && vr.Contains(data.Pt.X, data.Pt.Y);
                 var foreground = GetForegroundWindow();
 
                 // 关键：命中窗口的顶层根窗口必须就是主窗口。
                 // 设置/关于窗口同属本进程，若只用进程归属判定，点设置菜单的 ComboBox/TabItem
                 // 会被误判成视频区单击 → 误推 Play/Pause → 投屏中的电视画面中断。
+                // 全屏/副屏时 libVLC 可能把画面窗口重挂成主窗口的 owned 弹出窗，
+                // 所以再把 GA_ROOTOWNER 也认作主窗口。
                 var rootWnd = GetAncestor(hitWnd, GA_ROOT);
-                var isMainWindowHit = rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle;
+                var ownerWnd = GetAncestor(hitWnd, GA_ROOTOWNER);
+                var isMainWindowHit =
+                    (rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle) ||
+                    (ownerWnd != IntPtr.Zero && ownerWnd == mainWindowHandle);
 
                 var isDouble =
                     (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
@@ -346,14 +413,18 @@ public partial class MainWindow : Window
                 if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
                 {
                     LogDoubleClick($"DOWN scene={viewModel.Scene} at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
-                                   $"videoSurface={isVideoSurface} " +
+                                   $"videoSurface={isVideoSurface} inVideoRect={inVideoRect} " +
+                                   $"videoRect={(videoRect is { } v ? $"({v.Left:F0},{v.Top:F0},{v.Width:F0},{v.Height:F0})" : "null")} " +
+                                   $"local=({local.X:F0},{local.Y:F0}) " +
+                                   $"centerRect=({center.X:F0},{center.Y:F0},{center.Width:F0},{center.Height:F0}) " +
+                                   $"winRect={GetWindowPhysicalRect(mainWindowHandle)} " +
                                    $"wnd={hitWnd} cls={cls} pid={hitPid} self={hitPid == selfPid} " +
-                                   $"root={rootWnd} mainHit={isMainWindowHit} fg={foreground} " +
+                                   $"root={rootWnd} owner={ownerWnd} mainHit={isMainWindowHit} fg={foreground} " +
                                    $"main={mainWindowHandle} dbl={isDouble}");
 
-                    // 用「顶层根窗口 == 主窗口」判定：既能覆盖 static 视频子窗口的点击
-                    // （其子窗口根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
-                    if ((hitArea || isVideoSurface) && isMainWindowHit && hitPid == selfPid)
+                    // 用「顶层根窗口（或根所有者）== 主窗口」判定：既能覆盖 static/VLC 子窗口的点击
+                    // （其根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
+                    if ((hitArea || isVideoSurface || inVideoRect) && isMainWindowHit && hitPid == selfPid)
                     {
                         if (isDouble)
                         {

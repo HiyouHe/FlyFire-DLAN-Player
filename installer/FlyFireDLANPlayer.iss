@@ -51,6 +51,9 @@ UninstallDisplayName={#AppName} {#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; 不弹「选择安装语言」对话框：它由 Inno 在向导之前创建，固定居中到主屏，
+; 双屏下从副屏启动会先闪一下主屏。关掉后按系统区域自动选语言（简中/英文）。
+ShowLanguageDialog=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -191,6 +194,81 @@ end;
 
 { ---------- 自定义「运行环境」页 ---------- }
 
+{ ---------- 多显示器：把向导摆到鼠标所在的那块屏幕 ---------- }
+{ Inno 默认把向导居中到主屏，双屏下从副屏启动安装会“跳回主屏”。
+  Pascal Script 不支持把 POINT 结构体按值传给 DLL，这里把 x/y 打包进 Int64，
+  与 x86 stdcall 下 POINT（两个 LongInt）的栈布局一致，再交给 MonitorFromPoint。 }
+
+type
+  TCursorPoint = record
+    X: LongInt;
+    Y: LongInt;
+  end;
+  TMonitorRect = record
+    Left: LongInt;
+    Top: LongInt;
+    Right: LongInt;
+    Bottom: LongInt;
+  end;
+  TMonitorInfoRec = record
+    cbSize: DWORD;
+    rcMonitor: TMonitorRect;
+    rcWork: TMonitorRect;
+    dwFlags: DWORD;
+  end;
+
+function GetCursorPos(var APoint: TCursorPoint): Boolean;
+  external 'GetCursorPos@user32.dll stdcall';
+function MonitorFromPoint(APoint: Int64; dwFlags: DWORD): THandle;
+  external 'MonitorFromPoint@user32.dll stdcall';
+function GetMonitorInfo(hMonitor: THandle; var AMonitorInfo: TMonitorInfoRec): Boolean;
+  external 'GetMonitorInfoW@user32.dll stdcall';
+
+var
+  CursorPt: TCursorPoint;
+
+procedure PlaceWizardOnCursorMonitor();
+var
+  Pt64: Int64;
+  HMon: THandle;
+  Info: TMonitorInfoRec;
+  MonW, MonH, NewLeft, NewTop: Integer;
+begin
+  if not GetCursorPos(CursorPt) then
+    Exit;
+
+  Pt64 := CursorPt.X + CursorPt.Y * 4294967296;
+  HMon := MonitorFromPoint(Pt64, 2);
+  if HMon = 0 then
+    Exit;
+
+  Info.cbSize := SizeOf(Info);
+  if not GetMonitorInfo(HMon, Info) then
+  begin
+    Log('PlaceWizard: GetMonitorInfo 失败');
+    Exit;
+  end;
+
+  MonW := Info.rcMonitor.Right - Info.rcMonitor.Left;
+  MonH := Info.rcMonitor.Bottom - Info.rcMonitor.Top;
+  NewLeft := Info.rcMonitor.Left + ((MonW - WizardForm.Width) div 2);
+  NewTop := Info.rcMonitor.Top + ((MonH - WizardForm.Height) div 2);
+  if NewLeft < Info.rcMonitor.Left then
+    NewLeft := Info.rcMonitor.Left;
+  if NewTop < Info.rcMonitor.Top then
+    NewTop := Info.rcMonitor.Top;
+
+  { poDesigned 关掉 Inno 自己的“居中到主屏”逻辑，否则设置完又会被拉回主屏 }
+  WizardForm.Position := poDesigned;
+  WizardForm.Left := NewLeft;
+  WizardForm.Top := NewTop;
+
+  Log('PlaceWizard: 光标=' + IntToStr(CursorPt.X) + ',' + IntToStr(CursorPt.Y) +
+      ' 显示器=(' + IntToStr(Info.rcMonitor.Left) + ',' + IntToStr(Info.rcMonitor.Top) + ')-(' +
+      IntToStr(Info.rcMonitor.Right) + ',' + IntToStr(Info.rcMonitor.Bottom) + ')' +
+      ' 向导=' + IntToStr(NewLeft) + ',' + IntToStr(NewTop) +
+      ' 尺寸=' + IntToStr(WizardForm.Width) + 'x' + IntToStr(WizardForm.Height));
+end;
 procedure InitializeWizard();
 var
   Title: TNewStaticText;
@@ -240,10 +318,16 @@ begin
   Hint.WordWrap := True;
   Hint.Height := ScaleY(46);
   Hint.Font.Color := clGray;
+
+  { 向导创建完成后立刻摆位；首屏显示时再兜一次，防止 Inno 在 Show 时重新居中 }
+  PlaceWizardOnCursorMonitor();
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if CurPageID = wpWelcome then
+    PlaceWizardOnCursorMonitor();
+
   if CurPageID <> EnvPage.ID then
     Exit;
 
