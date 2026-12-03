@@ -39,6 +39,24 @@ public partial class App : Application
             return;
         }
 
+        var startupPath = e.Args.FirstOrDefault(File.Exists);
+
+        // 单实例：双击媒体文件时 Windows 会再起一个进程，而两个实例会互删 libVLC 运行时目录
+        // （先清空再解压），表现为"窗口开了却不播放"甚至把正在播的那个弄崩。
+        // 已有实例在跑就把文件路径转交过去、激活它的窗口，自己直接退出。
+        if (!SingleInstanceService.Acquire())
+        {
+            if (SingleInstanceService.TryForward(startupPath))
+            {
+                AppLog.Write($"已有实例在运行，已转交：{startupPath ?? "(无文件，仅激活窗口)"}");
+                Shutdown(0);
+                return;
+            }
+
+            // 转交不上（对方卡死/正在退出）就照常自己启动，不把用户堵在门外
+            AppLog.Write("转交失败，按独立实例启动");
+        }
+
         DispatcherUnhandledException += (_, args) =>
         {
             WriteCrashLog(args.Exception.ToString());
@@ -161,14 +179,36 @@ public partial class App : Application
         };
         activateTimer.Start();
 
+        // 后续实例（双击另一个文件）会通过管道把路径转交过来：先开播，再把窗口提到前面，
+        // 这样用户看到的是已经在放的画面，而不是一个停在欢迎页的窗口。
+        // 管道监听跑在线程池上，不能在那里碰任何 DispatcherObject（Application/MainWindow 都是），
+        // 否则拿到的是"另一个线程拥有该对象"——这里先在 UI 线程把 Dispatcher 取好再交出去。
+        var uiDispatcher = MainWindow.Dispatcher;
+        SingleInstanceService.StartServer(path =>
+        {
+            uiDispatcher.BeginInvoke(
+                new Action(async () =>
+                {
+                    if (!string.IsNullOrWhiteSpace(path))
+                        await main.OpenPathAsync(path);
+
+                    if (MainWindow is { } window)
+                    {
+                        if (window.WindowState == WindowState.Minimized)
+                            window.WindowState = WindowState.Normal;
+                        BringToFront(window);
+                    }
+                }),
+                DispatcherPriority.Background);
+        });
+
         // 双击媒体文件时 Windows 会把路径作为第一个参数传进来；libVLC 可能还在下载，
         // 这里先交给 VM 排队，内核就绪后自动开播（VM 内部处理等待）。
-        var openPath = e.Args.FirstOrDefault(File.Exists);
-        if (!string.IsNullOrWhiteSpace(openPath))
+        if (!string.IsNullOrWhiteSpace(startupPath))
         {
             var dispatcher = MainWindow.Dispatcher;
             dispatcher.BeginInvoke(
-                new Action(async () => await main.OpenPathAsync(openPath)),
+                new Action(async () => await main.OpenPathAsync(startupPath)),
                 DispatcherPriority.Background);
         }
     }
