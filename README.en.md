@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.54** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.55** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,15 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.55 — casting: 10-minute slice window, visible progress, receiver probe
+
+- Improved: **each cast slice is now capped at 10 minutes.** It used to copy from the current position all the way to the end of the file: a 2-hour 4K movie meant 6–7 GB of temporary TS and a 3-minute wait (measured 6.75 GB / 2 min 58 s) while the UI only said "preparing" — it looked hung. The same movie now writes ~720 MB in 20 s, and the status bar states that the segment covers about 10 minutes and casting again continues.
+- Improved: **slice progress is shown** (MB written) instead of an apparently frozen UI.
+- Fixed: **cast metadata duration can no longer go negative** — when `ProbeMedia` returns 0, `0 - start` used to be sent to the TV as values like `-54s`; the segment window is used as a fallback.
+- New: **the receiver's DMR port is probed before casting.** After the TV-side casting app exits or crashes the port becomes "connection refused" while SOAP may still answer 200; the app now reports "cannot reach the cast service on x (ip:port), reopen casting on the receiver".
+- Improved: **`cache\slices` is cleaned at startup** (older than 30 min always, larger than 1 GB after 5 min) instead of silently growing by many GB.
+- Fixed: the slice is only cast after its file size settles (libVLC keeps flushing after `EndReached` — 700 MB grew after "finished" in a test, which would push a truncated TS).
 
 ### 0.0.54 — the installer no longer pops up the "Default apps" settings page
 
