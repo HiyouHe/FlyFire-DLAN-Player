@@ -1,3 +1,4 @@
+<!-- 默认窗口 1760x995：扣掉左右栏各 240 和上下 117+78 后，中间播放区正好 1280x800 -->
 <Window x:Class="FlyFire.DlanPlayer.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -5,7 +6,7 @@
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="{DynamicResource AppTitle}"
-        Width="1240" Height="760" MinWidth="980" MinHeight="620"
+        Width="1760" Height="995" MinWidth="980" MinHeight="620"
         WindowStyle="None" ResizeMode="CanResizeWithGrip"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgBrush}"

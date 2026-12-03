@@ -31,6 +31,17 @@ public partial class MainWindow : Window
     private Rect previousWindowRect;
     private bool previousTopmost;
     private bool isTrueFullscreen;
+
+    /// <summary>启动后那 300ms 为抢前台做的临时置顶是否还在生效（不是用户的真实顶层设置）。</summary>
+    public bool StartupTopmostActive { get; set; }
+
+    /// <summary>撤掉临时置顶：既改 WPF 属性，也直接改 Win32 样式，防止属性和实际样式不同步。</summary>
+    public void ClearStartupTopmost()
+    {
+        StartupTopmostActive = false;
+        Topmost = false;
+        SetWindowPos(WindowHandle, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     private double pendingSeekSeconds = -1;
 
     // 全屏浮层控制条：鼠标进入屏幕底部热区才浮出，离开热区并静置一段时间后收起
@@ -146,6 +157,9 @@ public partial class MainWindow : Window
     // ---------------------------------------------------------------------
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
     private static readonly IntPtr HWND_TOPMOST = new(-1);
     private static readonly IntPtr HWND_NOTOPMOST = new(-2);
 
@@ -1019,7 +1033,9 @@ public partial class MainWindow : Window
             if (fullscreen)
             {
                 previousWindowState = WindowState;                previousWindowRect = new Rect(Left, Top, Width, Height);
-                previousTopmost = Topmost;
+                // 启动时那 300ms 的「抢前台临时置顶」不算用户的真实状态，
+                // 否则刚开程序就双击全屏，退出后会把窗口永久留在置顶。
+                previousTopmost = StartupTopmostActive ? false : Topmost;
 
                 var hwnd = WindowHandle;
                 previousPhysicalRect = GetWindowPhysicalRect(hwnd);
@@ -1036,6 +1052,11 @@ public partial class MainWindow : Window
 
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
+                    // 这条回调是异步排队的：用户可能已经退出全屏了。
+                    // 不加这个守卫就会在退出后重新把窗口设成 HWND_TOPMOST，
+                    // 而 WPF 的 Topmost 属性此时是 false，之后再没人会把它撤掉 —— 窗口就永远压在最上层。
+                    if (!isTrueFullscreen)
+                        return;
                     var m = GetMonitorRect(WindowHandle);
                     var actual = GetWindowPhysicalRect(WindowHandle);
                     if (actual is { } a &&
@@ -1056,6 +1077,10 @@ public partial class MainWindow : Window
                 isTrueFullscreen = false;
                 WindowState = WindowState.Normal;
                 Topmost = previousTopmost;
+                // WPF 只在 Topmost 值真的变化时才动 Win32 样式；若中途被 SetWindowPos(HWND_TOPMOST)
+                // 或外部工具置顶过，属性可能已经是 false 而窗口仍带 WS_EX_TOPMOST，这里显式撤一次。
+                SetWindowPos(WindowHandle, previousTopmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+                    0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
                 Left = previousWindowRect.Left;
                 Top = previousWindowRect.Top;

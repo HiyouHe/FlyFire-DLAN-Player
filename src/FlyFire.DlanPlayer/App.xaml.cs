@@ -27,7 +27,8 @@ public partial class App : Application
             try
             {
                 var association = new FileAssociationService();
-                var taken = association.TakeOverAll();
+                // 安装器场景不弹系统「默认应用」页：装完直接结束，用户想改关联在程序里点「设置默认」即可
+                var taken = association.TakeOverAll(openSettingsPage: false);
                 // taken 只代表"此刻已经真正生效"的数量：Win10/11 的生效值由 UserChoice 决定，
                 // 刚装好时通常是 0（主流格式还挂在系统媒体播放器上），不是失败，所以一律返回 0。
                 AppLog.Write($"安装程序请求写入默认关联候选：当前实际生效 {taken} 个扩展名");
@@ -160,18 +161,20 @@ public partial class App : Application
             help.Show();
         };
 
-        MainWindow = new MainWindow(
+        var playerWindow = new MainWindow(
             services.GetRequiredService<IHtmlPageService>(),
             services.GetRequiredService<ILocalizationService>())
         {
             DataContext = main
         };
+        MainWindow = playerWindow;
         MainWindow.Show();
         MainWindow.Activate();
 
         // Windows 前台锁定会拒绝后台进程抢前台：从资源管理器双击 exe 时，光靠 Show()
         // 窗口会显示在 Explorer 后面。用 Win32 激活兜底 + 短暂置顶 300ms，之后恢复普通 Z 序。
         BringToFront(MainWindow);
+        playerWindow.StartupTopmostActive = true;
         MainWindow.Topmost = true;
         var activateTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         activateTimer.Tick += (_, _) =>
@@ -179,7 +182,9 @@ public partial class App : Application
             activateTimer.Stop();
             // 若这 300ms 内已进入真全屏，置顶由全屏逻辑接管，不要在这里错误恢复
             if (!main.IsFullscreen)
-                MainWindow.Topmost = false;
+                playerWindow.ClearStartupTopmost();
+            else
+                playerWindow.StartupTopmostActive = false;
             MainWindow.Activate();
         };
         activateTimer.Start();

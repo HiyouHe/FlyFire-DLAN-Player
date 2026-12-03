@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.53** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.54** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,12 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.54 — the installer no longer pops up the "Default apps" settings page
+
+- Improved: **larger default window — the video area is exactly 1280×800** (window 1760×995, minus the two 240 px side panels and 117/78 px of top/bottom chrome).
+- Improved: **after writing all default-association candidates the installer no longer opens the Windows "Default apps" window** — setup just finishes. Changing the default player is still available from inside the app ("set as default"), which does open that page and scrolls to this player.
+- The "let FlyFire open video/audio files by default" task stays pre-checked; it simply doesn't pop a window any more.
 
 ### 0.0.53 — dropping a file on the welcome page opened a "can't reach this page" error
 

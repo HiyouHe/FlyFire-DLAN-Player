@@ -174,7 +174,7 @@ public sealed class FileAssociationService : IFileAssociationService
     /// 打开设置页由用户在该列表里逐条把格式选成本播放器（可用「全选默认」的页面只在部分版本提供），
     /// 之后双击与图标都会跟着切过来。
     /// </summary>
-    public int TakeOverAll()
+    public int TakeOverAll(bool openSettingsPage = true)
     {
         Register();
         RegisterCapabilities();
@@ -204,7 +204,7 @@ public sealed class FileAssociationService : IFileAssociationService
         var taken = DefaultCoverage.Matched;
         AppLog.Write($"默认关联候选写入完成，当前实际生效 {taken}/{MediaExtensions.Length}");
 
-        OpenedSystemSettings = OpenDefaultAppsPage();
+        OpenedSystemSettings = openSettingsPage && OpenDefaultAppsPage();
         return taken;
     }
 

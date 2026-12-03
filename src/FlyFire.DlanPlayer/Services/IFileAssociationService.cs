@@ -32,5 +32,9 @@ public interface IFileAssociationService
     /// 接管全部媒体扩展名的默认程序并登记「默认应用」条目，返回接管的扩展名数量。
     /// 安装器安装完成后会用 --register-defaults 调用同一条路径。
     /// </summary>
-    int TakeOverAll();
+    /// <param name="openSettingsPage">
+    /// 是否顺带打开系统「默认应用」页让用户确认。安装程序传 false：装完直接结束，
+    /// 不要替用户弹一个设置窗口出来。
+    /// </param>
+    int TakeOverAll(bool openSettingsPage = true);
 }
