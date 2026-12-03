@@ -117,6 +117,116 @@ public partial class MainWindow : Window
         public Point MaxTrackSize;
     }
 
+    // ---------------------------------------------------------------------
+    // 多显示器全屏：必须以「窗口所在的那块显示器」为单位定位。
+    // 早前用 SystemParameters.VirtualScreen*（虚拟桌面包住所有屏幕）定位，
+    // 双屏时窗口会横跨两块屏幕，画面被按整块虚拟桌面居中裁切，
+    // 于是主屏显示主画面、副屏露出一截——这就是"全屏跑到别的屏幕"的根因。
+    // 这里直接用物理像素 + MonitorFromWindow 定位，绕开 DPI 换算误差。
+    // ---------------------------------------------------------------------
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private static readonly IntPtr HWND_TOPMOST = new(-1);
+    private static readonly IntPtr HWND_NOTOPMOST = new(-2);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    private Rect? previousPhysicalRect;
+
+    private IntPtr WindowHandle => mainWindowHandle != IntPtr.Zero
+        ? mainWindowHandle
+        : new WindowInteropHelper(this).Handle;
+
+    /// <summary>取窗口所在显示器的完整矩形（物理像素，含任务栏区域）。</summary>
+    private NativeRect GetMonitorRect(IntPtr hwnd)
+    {
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            return info.rcMonitor;
+
+        // 兜底：主屏工作区按当前 DPI 换算成物理像素
+        var work = SystemParameters.WorkArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return new NativeRect
+        {
+            Left = (int)Math.Round(work.Left * dpi.DpiScaleX),
+            Top = (int)Math.Round(work.Top * dpi.DpiScaleY),
+            Right = (int)Math.Round(work.Right * dpi.DpiScaleX),
+            Bottom = (int)Math.Round(work.Bottom * dpi.DpiScaleY)
+        };
+    }
+
+    /// <summary>取窗口所在显示器的可用工作区（物理像素，不含任务栏），用于限制普通最大化。</summary>
+    private NativeRect GetMonitorWorkArea(IntPtr hwnd)
+    {
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            return info.rcWork;
+        return GetMonitorRect(hwnd);
+    }
+
+    private static Rect? GetWindowPhysicalRect(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r))
+            return null;
+        return new Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+    }
+
+    /// <summary>
+    /// 把窗口摆到指定显示器的物理矩形上：WPF 的 Left/Top/Width/Height 是 DIP，
+    /// 用「当前物理尺寸 / 当前 DIP 尺寸」推出这块屏幕的实际缩放比再换算，
+    /// 避免在高 DPI 或双屏不同缩放下尺寸又偏差一截。
+    /// </summary>
+    private void ApplyBounds(NativeRect monitor)
+    {
+        var before = GetWindowPhysicalRect(WindowHandle);
+        var scaleX = 1.0;
+        var scaleY = 1.0;
+        if (before is { } b)
+        {
+            if (Width > 1) scaleX = b.Width / Width;
+            if (Height > 1) scaleY = b.Height / Height;
+        }
+        if (scaleX <= 0 || double.IsNaN(scaleX)) scaleX = 1;
+        if (scaleY <= 0 || double.IsNaN(scaleY)) scaleY = 1;
+
+        Left = monitor.Left / scaleX;
+        Top = monitor.Top / scaleY;
+        Width = (monitor.Right - monitor.Left) / scaleX;
+        Height = (monitor.Bottom - monitor.Top) / scaleY;
+    }
+
     public MainWindow(IHtmlPageService htmlPageService, ILocalizationService localizationService)
     {
         this.htmlPageService = htmlPageService;
@@ -209,6 +319,14 @@ public partial class MainWindow : Window
                 var center = CenterArea.TransformToAncestor(this)
                     .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
                 var hitArea = center.Contains(local);
+
+                // 几何判定之外再给一条兜底：命中的就是 VLC 画面窗口（或它的 static 宿主）时，
+                // 一定算"点在画面上"。副屏、跨屏拖动、DPI 混合等情况下
+                // TransformToAncestor 算出的矩形偶尔会偏，导致双击画面没反应。
+                var clsText = cls.ToString();
+                var isVideoSurface =
+                    clsText.StartsWith("VLC video output", StringComparison.OrdinalIgnoreCase) ||
+                    clsText.StartsWith("Static", StringComparison.OrdinalIgnoreCase);
                 var foreground = GetForegroundWindow();
 
                 // 关键：命中窗口的顶层根窗口必须就是主窗口。
@@ -228,13 +346,14 @@ public partial class MainWindow : Window
                 if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
                 {
                     LogDoubleClick($"DOWN scene={viewModel.Scene} at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
+                                   $"videoSurface={isVideoSurface} " +
                                    $"wnd={hitWnd} cls={cls} pid={hitPid} self={hitPid == selfPid} " +
                                    $"root={rootWnd} mainHit={isMainWindowHit} fg={foreground} " +
                                    $"main={mainWindowHandle} dbl={isDouble}");
 
                     // 用「顶层根窗口 == 主窗口」判定：既能覆盖 static 视频子窗口的点击
                     // （其子窗口根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
-                    if (hitArea && isMainWindowHit && hitPid == selfPid)
+                    if ((hitArea || isVideoSurface) && isMainWindowHit && hitPid == selfPid)
                     {
                         if (isDouble)
                         {
@@ -281,15 +400,16 @@ public partial class MainWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         // 普通最大化限制在工作区避开任务栏；真全屏时不限制，让画面覆盖任务栏。
+        // 工作区必须取「窗口当前所在显示器」的，用 SystemParameters.WorkArea 会永远拿到主屏，
+        // 双屏下副屏最大化会被限制成主屏尺寸。
         if (msg == WM_GETMINMAXINFO && !isTrueFullscreen)
         {
-            var workArea = SystemParameters.WorkArea; // 不含任务栏的工作区（DIP）
-            var dpi = VisualTreeHelper.GetDpi(this);
             var info = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-            info.MaxPosition.X = (int)Math.Round(workArea.Left * dpi.DpiScaleX);
-            info.MaxPosition.Y = (int)Math.Round(workArea.Top * dpi.DpiScaleY);
-            info.MaxSize.X = (int)Math.Round(workArea.Width * dpi.DpiScaleX);
-            info.MaxSize.Y = (int)Math.Round(workArea.Height * dpi.DpiScaleY);
+            var work = GetMonitorWorkArea(hwnd);
+            info.MaxPosition.X = work.Left;
+            info.MaxPosition.Y = work.Top;
+            info.MaxSize.X = work.Right - work.Left;
+            info.MaxSize.Y = work.Bottom - work.Top;
             Marshal.StructureToPtr(info, lParam, false);
             handled = true;
         }
@@ -359,26 +479,50 @@ public partial class MainWindow : Window
                 previousWindowState = WindowState;
                 previousWindowRect = new Rect(Left, Top, Width, Height);
                 previousTopmost = Topmost;
+
+                var hwnd = WindowHandle;
+                previousPhysicalRect = GetWindowPhysicalRect(hwnd);
                 isTrueFullscreen = true;
 
-                // 不用 Maximized（仍会被 Windows 限制在工作区），直接按整屏尺寸定位
+                // 先退出最大化再铺满「当前这块」显示器。
+                // 只用 SetWindowPos 会被 WPF 的布局回填覆盖（WPF 自己记着 Left/Top/Width/Height），
+                // 所以两段走：先按 DPI 换算写 WPF 属性，布局跑完再按物理像素校一次。
                 WindowState = WindowState.Normal;
-                Left = SystemParameters.VirtualScreenLeft;
-                Top = SystemParameters.VirtualScreenTop;
-                Width = SystemParameters.VirtualScreenWidth;
-                Height = SystemParameters.VirtualScreenHeight;
-                Topmost = true; // 覆盖其他悬浮窗
+                Topmost = true; // 压住任务栏与其他悬浮窗
+
+                var monitor = GetMonitorRect(hwnd);
+                ApplyBounds(monitor);
+
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    var m = GetMonitorRect(WindowHandle);
+                    var actual = GetWindowPhysicalRect(WindowHandle);
+                    if (actual is { } a &&
+                        (a.Left != m.Left || a.Top != m.Top ||
+                         a.Width != m.Right - m.Left || a.Height != m.Bottom - m.Top))
+                    {
+                        SetWindowPos(WindowHandle, HWND_TOPMOST, m.Left, m.Top,
+                            m.Right - m.Left, m.Bottom - m.Top, SWP_SHOWWINDOW);
+                    }
+                }));
+
+                LogDoubleClick($"进入全屏 显示器=({monitor.Left},{monitor.Top})-({monitor.Right},{monitor.Bottom}) " +
+                               $"尺寸={monitor.Right - monitor.Left}x{monitor.Bottom - monitor.Top} " +
+                               $"窗口实况={previousPhysicalRect}");
             }
             else
             {
+                isTrueFullscreen = false;
                 WindowState = WindowState.Normal;
+                Topmost = previousTopmost;
+
                 Left = previousWindowRect.Left;
                 Top = previousWindowRect.Top;
                 Width = previousWindowRect.Width;
                 Height = previousWindowRect.Height;
                 WindowState = previousWindowState;
-                Topmost = previousTopmost;
-                isTrueFullscreen = false;
+                previousPhysicalRect = null;
+                LogDoubleClick("退出全屏");
             }
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(UpdateVideoViews));
