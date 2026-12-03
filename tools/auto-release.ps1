@@ -168,8 +168,24 @@ Write-Log "安装包就绪：$sizeMb MB  sha256=$sha256"
 # ---------------------------------------------------------------------------
 # 6. 生成 Release 说明并发布
 # ---------------------------------------------------------------------------
+# 先同步一次 tag，否则本地缺 tag 时 vX..HEAD 会报 ambiguous argument
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+git fetch --tags --quiet 2>$null
+$ErrorActionPreference = $prevEap
+
 $prevTag = $tags | Where-Object { $_ -ne "v$version" } | Select-Object -First 1
-$commits = if ($prevTag) { git log --no-merges --pretty=format:'- %s' "$prevTag..HEAD" } else { git log --no-merges --max-count=20 --pretty=format:'- %s' }
+$commits = @()
+if ($prevTag) {
+    $ErrorActionPreference = 'Continue'
+    $commits = git log --no-merges --pretty=format:'- %s' "$prevTag..HEAD" 2>$null
+    $ErrorActionPreference = $prevEap
+}
+if (-not $commits) {
+    $ErrorActionPreference = 'Continue'
+    $commits = git log --no-merges --max-count=20 --pretty=format:'- %s' 2>$null
+    $ErrorActionPreference = $prevEap
+}
 if (-not $commits) { $commits = '- 版本更新' }
 
 $notes = @"
@@ -185,7 +201,7 @@ $($commits -join "`n")
 
 ### 校验
 - 文件大小：$sizeMb MB
-- SHA256：`$sha256`
+- SHA256：`$($sha256)`
 
 ### 已知限制
 - 安装包未做代码签名，Windows SmartScreen 会提示"未知发布者"，选择"仍要运行"即可。

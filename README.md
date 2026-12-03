@@ -151,6 +151,22 @@ bash build/publish.sh 0.0.1 --force
 
 产物包含应用运行文件 `FlyFireDLANPlayer.exe`、`Welcome.htm`、Logo 资源与 GPLv3 许可证声明；欢迎页版本号会同步为本次发布版本。
 
+### 自动发布
+
+`tools\auto-release.ps1` 把「比对版本 → 提交推送 → 编译安装包 → 发布 GitHub Release」串成一条命令，幂等，可反复运行：
+
+```powershell
+# 有新版就发布，已发布过则直接退出
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\auto-release.ps1
+
+# 只输出结论，不提交、不构建、不发布
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\auto-release.ps1 -DryRun
+```
+
+是否发布只取决于一件事：csproj 里的 `<Version>` 在 GitHub 上是否已有同名 Release。版本号低于线上最新版时默认拒绝发布（防降级），加 `-Force` 才覆盖重建。并发由 `dist\.auto-release.lock` 互斥，全过程日志写入 `dist\auto-release.log`。
+
+前提：`git` 与 `gh` 在 PATH、`gh auth login` 已完成、本机装有 .NET SDK 10 与 Inno Setup 6。发布未提交的改动会先自动提交（提交信息「自动发布：<版本> 构建前快照」），因此不要在需要人工审阅的改动上直接运行。
+
 ## 第三方组件
 
 - libVLC 运行时（内含 FFmpeg 解码）：LGPL/GPL 插件按 GPLv3 整体履行义务
