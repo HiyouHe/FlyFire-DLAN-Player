@@ -41,7 +41,10 @@ public partial class App : Application
             return;
         }
 
-        var startupPath = e.Args.FirstOrDefault(File.Exists);
+        // 以前用 FirstOrDefault(File.Exists)：双击一个"最近使用"里已删除/已移走的文件时，
+        // 路径在这一步就被丢掉，程序安静地打开欢迎页，用户完全不知道文件已经没了。
+        // 现在保留第一个非开关参数，由界面去判断并明确提示"文件不存在或已被移动"。
+        var startupPath = e.Args.FirstOrDefault(a => !a.StartsWith("-", StringComparison.Ordinal));
 
         // 单实例：双击媒体文件时 Windows 会再起一个进程，而两个实例会互删 libVLC 运行时目录
         // （先清空再解压），表现为"窗口开了却不播放"甚至把正在播的那个弄崩。

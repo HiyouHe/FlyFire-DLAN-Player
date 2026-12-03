@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.49** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.50** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,13 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.50 — code review: UI freezes and silent failures
+
+- Fixed: the libVLC runtime update and the AI subtitle model download extracted their zip **on the UI thread** (tens of MB, thousands of files), freezing the window; users killed the process right in the middle of swapping the runtime. Extraction now runs on the thread pool.
+- Fixed: `HelpTitle` was defined twice; the later entry won, so the help page's `<title>` showed the app name instead of "User Manual". Split into `HelpTitle` / `HelpHeading`.
+- Fixed: opening a deleted or moved file did nothing — the startup path was dropped by a `File.Exists` filter, and dead playlist entries showed "Playing" at a permanent 0:00. Both now report "File not found or moved: xxx".
+- Fixed: subtitle resampling allocated a `byte[2]` per sample on the WASAPI callback thread; it now writes bytes directly.
 
 ### 0.0.49 — code review: stability and resource leaks
 

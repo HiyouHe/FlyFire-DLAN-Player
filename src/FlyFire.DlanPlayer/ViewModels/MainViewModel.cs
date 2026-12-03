@@ -1144,6 +1144,14 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        // 播放列表/历史里存的是路径，文件可能已被移动或删除。以前直接 Play，
+        // libVLC 静默失败，界面却已切到「正在播放」并停在 0:00，用户只会以为程序坏了。
+        if (IsMissingLocalFile(item.Uri))
+        {
+            ShowPlaybackUnavailable(item.Name, L("StatusFileMissing", item.Name));
+            return;
+        }
+
         // 只有真正开播才切换上下文；点文件夹浏览不影响当前播放序列
         if (context.HasValue)
         {
@@ -1905,8 +1913,15 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public async Task OpenPathAsync(string path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
             return;
+        // 以前这里直接 return：双击一个刚被删除/已移走的文件，窗口毫无反应，
+        // 用户完全不知道发生了什么（尤其从"最近使用"里点旧文件时）。
+        if (IsMissingLocalFile(path))
+        {
+            ShowPlaybackUnavailable(Path.GetFileName(path), L("StatusFileMissing", Path.GetFileName(path)));
+            return;
+        }
 
         pendingOpenPath = path;
         if (!IsRuntimeReady)
@@ -2178,8 +2193,41 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private static bool IsLocalFile(MediaItem item)
+    /// <summary>
+    /// 播放不可用时的统一反馈：切到播放场景并让画面中央的提示层显示具体原因。
+    /// 只改状态栏是不够的——启动阶段的状态文字几秒后就会被发现流程覆盖，
+    /// 用户双击一个已删除的文件时只会看到"什么都没发生"。
+    /// </summary>
+    private void ShowPlaybackUnavailable(string? name, string reason)
     {
+        PlayingName = string.IsNullOrWhiteSpace(name) ? PlayingName : name;
+        PlayingMeta = reason;
+        IsPlaybackUnavailable = true;
+        StatusText = reason;
+        if (Scene != AppScene.Playing && Scene != AppScene.Fullscreen)
+        {
+            SelectedMedia = null;
+            SetScene(AppScene.Playing);
+        }
+    }
+
+    /// <summary>本地路径（不含协议）且文件已不存在：这种"死条目"开播只会静默失败。</summary>
+    private static bool IsMissingLocalFile(string? uri)
+    {
+        if (string.IsNullOrWhiteSpace(uri) || uri.Contains("://", StringComparison.Ordinal))
+            return false;
+        try
+        {
+            return !File.Exists(uri);
+        }
+        catch
+        {
+            // 路径过长/含非法字符：交给播放器自己报错，别在这里误判
+            return false;
+        }
+    }
+
+    private static bool IsLocalFile(MediaItem item)    {
         var uri = item.Uri;
         if (string.IsNullOrWhiteSpace(uri))
             return false;

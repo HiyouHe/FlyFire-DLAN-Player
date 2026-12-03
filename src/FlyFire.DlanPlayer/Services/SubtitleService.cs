@@ -123,7 +123,10 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
                 await VerifyAsync(tempZip, cancellationToken);
 
                 status?.Report(loc.Get("SubExtracting"));
-                ZipFile.ExtractToDirectory(tempZip, ModelDirectory, overwriteFiles: true);
+                // 同上：解压走线程池，别把 UI 线程上的进度条卡死（用户会以为程序没反应）
+                await Task.Run(
+                    () => ZipFile.ExtractToDirectory(tempZip, ModelDirectory, overwriteFiles: true),
+                    cancellationToken);
                 File.Delete(tempZip);
 
                 modelPath = FindModelPath();
@@ -324,7 +327,10 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             var mono = acc / channels;
             mono = Math.Clamp(mono, -1.0, 1.0);
             var pcm16 = (short)(mono * short.MaxValue);
-            BitConverter.GetBytes(pcm16).CopyTo(result, i * 2);
+            // 直接写两个字节：以前每个采样点都 BitConverter.GetBytes 一个新数组，
+            // 48kHz 一路采集就是每秒几万次小分配，全压在 WASAPI 回调线程上。
+            result[i * 2] = (byte)(pcm16 & 0xFF);
+            result[i * 2 + 1] = (byte)((pcm16 >> 8) & 0xFF);
         }
         return result;
     }

@@ -223,7 +223,7 @@ public sealed class HtmlPageService : IHtmlPageService
 </td>
 <td class="main">
 
-<h1>{{HelpTitle}}</h1>
+<h1>{{HelpHeading}}</h1>
 <p class="lead">{{HelpLead}}</p>
 <p class="ver">{{AppTitle}} · Ver：{{Version}}</p>
 
@@ -345,7 +345,7 @@ New-NetFirewallRule -DisplayName "FlyFire - Allow access to LAN devices (192.168
 <p>{{HelpS11P2}}</p>
 
 <h2 id="s12">{{HelpS12}}</h2>
-<p><strong>{{HelpTitle}}</strong></p>
+<p><strong>{{HelpHeading}}</strong></p>
 <p>{{HelpS12P1}}</p>
 <p class="footer">{{HelpFooter}} · Ver：{{Version}}</p>
 

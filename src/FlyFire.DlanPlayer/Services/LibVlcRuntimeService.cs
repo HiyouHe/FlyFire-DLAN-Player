@@ -124,7 +124,12 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
                 TryDeleteDirectory(staging);
                 try
                 {
-                    ZipFile.ExtractToDirectory(tempZip, staging, overwriteFiles: true);
+                    // 运行时有几十 MB / 上万个文件，同步解压会占住调用线程；
+                    // 这条链路是从 UI 线程 await 下来的，同步解压期间窗口会"未响应"，
+                    // 用户会以为程序挂了并强行结束——那正好落在替换的中途。
+                    await Task.Run(
+                        () => ZipFile.ExtractToDirectory(tempZip, staging, overwriteFiles: true),
+                        cancellationToken);
                     if (FindLibraryIn(staging) is null)
                         throw new InvalidDataException(loc.Get("RtNoDll"));
 
