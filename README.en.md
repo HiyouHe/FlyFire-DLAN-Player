@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.47** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.48** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,12 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.48 — subtitle menu crash fixed
+
+- **Fixed**: the subtitle chip crashed the app (`InvalidCastException: MS.Internal.NamedObject → System.Windows.Style`, followed by a bogus NullReferenceException dialog). Root cause: the `DarkSubmenuItem` style referenced itself with `{StaticResource DarkSubmenuItem}`; during style parsing it is not registered yet, so the lookup yielded `DependencyProperty.UnsetValue`, which WPF then cast to `Style` when generating menu containers, throwing inside layout
+- **Fixed**: self-reference now uses `{DynamicResource DarkSubmenuItem}` (resolved at runtime)
+- **Hardened**: menu building (subtitle / theme / speed / audio output) is wrapped in try/catch — a failing menu reports in the status bar instead of terminating playback
 
 ### 0.0.47 — stop forcing defaults, guide honestly instead
 

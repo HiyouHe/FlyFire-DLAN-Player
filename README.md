@@ -4,7 +4,7 @@
 
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
-- 版本：**0.0.47**（未经许可不得升级到 1.0.0）
+- 版本：**0.0.48**（未经许可不得升级到 1.0.0）
 - 许可证：**GPLv3**（见 `LICENSE`）
 - 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
 
@@ -54,6 +54,12 @@ Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 - **HTML 使用说明书**：随包 `Help.htm`，工具栏右侧「帮助」菜单 →「使用说明书」用内嵌窗口离线查看（另含「关于」入口）
 - **15 色主题**：工具栏右侧「◉ 主题」菜单即时切换全界面强调色（含所有按钮/图标/选中态），自动保存；设置页「外观」也可选
 - **9 种界面语言**：简中/英/德/法/西/阿/日/韩/繁中，默认「跟随系统」按区域语言自动匹配，设置页「外观」可切换；阿拉伯文启用从右到左布局
+
+### 0.0.48 修复（字幕菜单崩溃）
+
+- 修复：点「字幕」按钮必崩（`InvalidCastException: MS.Internal.NamedObject → System.Windows.Style`，随后附带一个空引用错误框）。根因是 `DarkSubmenuItem` 样式在自身 Setter 里用 `{StaticResource DarkSubmenuItem}` 自引用，样式定义期查不到自己，得到 `DependencyProperty.UnsetValue`；菜单生成项容器时被强制转成 `Style` 就抛在布局过程里
+- 修复：自引用改用 `{DynamicResource DarkSubmenuItem}`（运行时解析）
+- 健壮性：字幕/主题/倍速/音频输出四个菜单的构建统一 try/catch，搭不起来只在状态栏提示，不再连播放一起退出
 
 ### 0.0.47 新增（停止直改默认，改为如实引导 + 不再删 UserChoice）
 

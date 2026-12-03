@@ -763,6 +763,29 @@ public partial class MainWindow : Window
         if (sender is not Button btn || viewModel is null)
             return;
 
+        // 菜单是每次点击现搭的：任何一处 XAML 样式/模板问题都可能在生成容器时抛异常。
+        // 弹个菜单失败绝不能连播放一起带走，所以整段兜住，只在状态栏提示。
+        try
+        {
+            BuildSubtitleMenu();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"构建字幕菜单失败：{ex}");
+            SubtitleMenu.IsOpen = false;
+            StatusHint(viewModel.L("StatusMenuBuildFailed"));
+            return;
+        }
+
+        SubtitleMenu.PlacementTarget = btn;
+        SubtitleMenu.IsOpen = true;
+    }
+
+    private void BuildSubtitleMenu()
+    {
+        if (viewModel is null)
+            return;
+
         SubtitleMenu.Items.Clear();
         var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));
         var dim = new SolidColorBrush(Color.FromRgb(154, 154, 154));
@@ -842,9 +865,6 @@ public partial class MainWindow : Window
             dualRoot.Items.Add(new MenuItem { Header = viewModel.SecondarySubtitleName, IsEnabled = false, Foreground = dim });
 
         SubtitleMenu.Items.Add(dualRoot);
-
-        SubtitleMenu.PlacementTarget = btn;
-        SubtitleMenu.IsOpen = true;
     }
 
     private void StatusHint(string text)
@@ -854,16 +874,42 @@ public partial class MainWindow : Window
 
     private void RateButton_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.ContextMenu is not null)
+        if (sender is not Button btn || btn.ContextMenu is null)
+            return;
+
+        // 弹菜单失败不该连播放一起带走
+        try
         {
             btn.ContextMenu.PlacementTarget = btn;
             btn.ContextMenu.IsOpen = true;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"打开倍速菜单失败：{ex}");
+            StatusHint(viewModel?.L("StatusMenuBuildFailed") ?? string.Empty);
         }
     }
 
     private void ThemeButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button btn || viewModel is null)
+            return;
+
+        try
+        {
+            BuildThemePopup(btn);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"构建主题菜单失败：{ex}");
+            if (themePopup is { IsOpen: true }) themePopup.IsOpen = false;
+            StatusHint(viewModel.L("StatusMenuBuildFailed"));
+        }
+    }
+
+    private void BuildThemePopup(Button btn)
+    {
+        if (viewModel is null)
             return;
 
         // 15 色纯色块，5 列 × 3 行，无文字说明（与预览一致）。

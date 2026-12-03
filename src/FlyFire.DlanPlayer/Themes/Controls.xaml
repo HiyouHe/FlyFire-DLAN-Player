@@ -130,11 +130,14 @@
     </Style>
 
     <!-- 字幕菜单专用：支持二级子菜单（全局 DarkMenuItem 模板没有 ItemsPresenter，子项渲染不出来）。
-         仍带 16px 勾选列与箭头；自引用 ItemContainerStyle 让各级子项保持同一暗色外观。 -->
+         仍带 16px 勾选列与箭头；自引用 ItemContainerStyle 让各级子项保持同一暗色外观。
+         必须用 DynamicResource 自引用：StaticResource 在本 Style 定义期间还查不到自己，
+         会解析成 DependencyProperty.UnsetValue（MS.Internal.NamedObject），
+         一旦生成菜单项容器就抛 InvalidCastException: NamedObject → System.Windows.Style。 -->
     <Style x:Key="DarkSubmenuItem" TargetType="{x:Type MenuItem}">
         <Setter Property="Foreground" Value="#D0D0D0"/>
         <Setter Property="FontSize" Value="12"/>
-        <Setter Property="ItemContainerStyle" Value="{StaticResource DarkSubmenuItem}"/>
+        <Setter Property="ItemContainerStyle" Value="{DynamicResource DarkSubmenuItem}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type MenuItem}">
