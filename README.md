@@ -1,5 +1,7 @@
 # FlyFire DLAN Player
 
+[English](README.en.md) | **简体中文**
+
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
 - 版本：**0.0.46**（未经许可不得升级到 1.0.0）

@@ -1,0 +1,176 @@
+# FlyFire DLAN Player
+
+**English** | [简体中文](README.md)
+
+A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
+
+- Version: **0.0.46** (must not be bumped to 1.0.0 without permission)
+- License: **GPLv3** (see `LICENSE`)
+- Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
+
+## Install & distribution
+
+- The installer is built with **Inno Setup 6**: `powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1`
+- Output: `dist\FlyFireDLANPlayer-<version>-setup.exe` (≈112 MB, bundles the dependency installers)
+- The first wizard page is an **environment check**: if the .NET 10 Desktop Runtime or VC++ 2015-2022 x64 is missing, the bundled official installers run silently with `/install /quiet /norestart`. The libVLC playback core is still downloaded on first launch
+- Administrator rights are required (both runtimes write to system directories). Uninstalling keeps local data by default; you can opt to delete it
+- Build/test details: `installer\README.md`
+
+## Features
+
+### Playback
+
+- Open local files, play/pause/stop, previous/next, seek and volume
+- **Double-click-to-open works out of the box**: launching the exe with a media path starts playback as soon as the core is ready. Files opened while libVLC is still downloading are queued, never dropped
+- **Single instance**: if the app is already running, double-clicking another file hands the path to the running window, which switches to it and plays immediately — no second process fighting over the libVLC runtime directory
+- **Resume playback**: position is saved every 10 s to `%LOCALAPPDATA%\FlyFire DLAN Player\history.json`; reopening the same media jumps back automatically. Paths are normalized (`D:\a.mp4` and `d:/a.mp4` are the same source)
+- **Continue watching panel**: last 20 resume points with progress, remaining time and a one-click resume
+- **Playback modes**: list loop (default) / sequential / repeat one / shuffle, persisted
+- **Playlist**: add from shares or network playback, auto-saved, restored on startup without interrupting playback
+- **Speed**: 0.5× / 0.75× / 1× / 1.25× / 1.5× / 2×
+- **Audio output device**: pick any device enumerated by libVLC, or keep the system default; the choice is persisted
+- **Equalizer & volume normalization**: 6 presets plus a normalization toggle, applied via `--audio-filter=equalizer,normvol`
+- **Automatic hardware-decode fallback**: 6 s after start (or on a decode error) the player degrades `d3d11va → dxva2 → none` and resumes at the same position; at most two steps per file
+- **Fullscreen**: double-click the video (or Esc to exit), true fullscreen covering the taskbar, correct on multi-monitor and mixed-DPI setups
+- **Address bar**: play direct links (HLS/M3U8, mp4, …). A web page URL is parsed for candidate video sources
+- **Web page playback via yt-dlp**: dynamic sites (e.g. Bilibili) are resolved by the bundled `tools/yt-dlp.exe`; separate DASH audio/video streams are muxed through libVLC `input-slave`, with an HTML-regex fallback
+
+### LAN / DLNA
+
+- Real DLNA device discovery over SSDP; all responders are kept, devices without a share service are greyed out and not selectable (no demo data)
+- Browse real shares through ContentDirectory SOAP, with folder navigation and paging beyond the first page
+- Browsing never interrupts playback; a "▶ Back to playback" button returns to the video
+- **Cast to DLNA renderers** (AVTransport `SetAVTransportURI` + `Play`): start point aligned with local progress, then the renderer plays on its own while local play/pause/seek are pushed as commands
+- **Local-file pre-transcode for casting**: the media is remuxed from the current position into a temporary TS file and shared over a random high port, so renderers that fake `Seek` support still start at the right point
+- **Stop verification**: after `Stop`, the real transport state is read back via `GetTransportInfo`; a fake OK gets a follow-up Stop. Everything is logged to `cast.log`
+- Local LAN requests bypass any system proxy, so `HTTP_PROXY` cannot break `192.168.x.x` traffic
+
+### Subtitles
+
+- **AI subtitles (live)**: the lightweight Vosk Chinese model (≈42 MB, SHA256-verified) is downloaded on first use; WASAPI loopback captures system audio and recognizes speech sentence by sentence into an overlay
+- **Subtitle menu**: load external SRT / ASS / SSA / VTT, switch embedded or external tracks, shift delay in ±0.5 s steps
+- **Dual subtitles**: an independent second track rendered by a WPF overlay (ASS styling stripped), useful for foreign films
+
+### File associations
+
+- 42 extensions are declared (video and audio). On startup the app registers itself as an "Open with" candidate without touching your current defaults
+- **"Set as default player" really takes over**: it writes `HKCU\Software\Classes\.<ext>` (backing up the previous owner), deletes `FileExts\.<ext>\UserChoice` entries pointing elsewhere, and registers `RegisteredApplications` + `Capabilities` so the app appears under "Default apps → Set defaults by app"
+- The installer offers a **checked-by-default file-association task** and runs `FlyFireDLANPlayer.exe --register-defaults` silently after installation; the uninstaller cleans up every value it wrote
+
+### Interface
+
+- Three-pane main window: devices on the left, viewer/player in the middle, share contents on the right
+- Dark theme with a flame-orange `#FF6B35` accent, **15 selectable accent colors**
+- **9 UI languages**: Simplified Chinese, English, German, French, Spanish, Arabic, Japanese, Korean, Traditional Chinese. Default is "follow system"; Arabic switches to right-to-left layout
+- Version number shown in the title bar, status bar, settings and welcome page, taken from the assembly
+- Built-in offline HTML manual (`Help.htm`) opened in an embedded window
+
+## Changelog
+
+### 0.0.46 — single instance, double-click always plays
+
+- **Fixed**: with the app already running, double-clicking another video spawned a **second process**. Both instances validate/unpack `runtime\libvlc` ("wipe the folder, then extract"), so the newer one deleted the `libvlc.dll` the other was using — the new window showed no playback and the playing one crashed. Now the first process owns a named mutex and listens on a named pipe; later launches forward the file path and exit (if forwarding fails, the app falls back to an independent launch instead of locking the user out)
+- **Added**: forwarded files start playing immediately in the existing window, which is restored from minimized state and brought to the front
+- **Engineering**: the pipe listener runs on the thread pool and must not touch `DispatcherObject`s (`Application`/`MainWindow`), so the `Dispatcher` is captured on the UI thread at startup
+
+### 0.0.45 — black-screen/crash fix and real default-association takeover
+
+- **Fixed (critical, introduced in 0.0.41 and present through 0.0.44)**: video loaded, duration was readable and the state said "playing", but the picture stayed black/white, time stuck at 00:00, and pause/seek froze. Root cause: `PlaybackService.BuildCore` called `ApplyAudioDevice` → `SetOutputDevice` **synchronously inside the `Playing` event callback**; `libvlc_audio_output_device_set` waits for the audio-output thread, which was waiting for that very callback → **deadlock**. Because the code sent an empty device id when the user had never picked one, every user hit it with every file. Now the device is applied only when the user actually chose one, always on the thread pool, delayed 200 ms, with double validation of kernel generation and instance
+- **Fixed**: default association went from "write the fallback value and open the Windows settings page" to a real takeover (write `Classes\.ext`, delete foreign `UserChoice`, register `RegisteredApplications` + `Capabilities`)
+- **Added**: installer file-association task (checked by default) invoking `--register-defaults`
+- **Extended**: supported extensions 31 → 42 (`.m4v .qt .mpe .m1v .m2v .mp2v .3g2 .mxf .wtv .dvr-ms .amv`)
+
+### 0.0.44 — fourth review
+
+- **Fixed (data loss)**: `history.json` / `playlist.json` were written with a plain truncate-then-write; a kill mid-write left half a JSON file and the loader silently fell back to empty. Introduced `JsonFileStore.WriteAtomic` (`.tmp` → `File.Replace`), now used by settings, history and playlist
+- **Fixed (crash on close)**: the WASAPI capture callback for voice subtitles had no exception guard; `ObjectDisposedException` raced out of `Stop()` into `AppDomain.UnhandledException` and killed the process
+
+### 0.0.43 — third review
+
+- **Fixed**: the double-click timer recorded every left click system-wide, so clicks in other apps followed by one click in the player could be mistaken for a double-click and enter fullscreen. Now only clicks hitting a window of this process are recorded
+- **Fixed**: cast monitoring wrapped the whole `while` in one `try`, so a single timeout permanently stopped the loop; now caught per iteration
+- **Added**: audio output device persisted in `settings.json`
+
+### 0.0.42 — second review
+
+- **Fixed**: reusing `HttpClient` while changing `Timeout` per request threw `InvalidOperationException` after the first request ("casting works once", "share browsing only one level deep"); now a fixed infinite client with per-request `CancellationTokenSource`
+- **Fixed**: switching audio device passed `module=""`, which libVLC ignores; only `module=NULL` switches immediately
+
+### 0.0.41 and older
+
+Full history (0.0.37–0.0.41: security/robustness review fixes, multi-monitor fullscreen, installer, history/playlist, hardware-decode fallback, equalizer, subtitles, casting) is documented in the Chinese README: [`README.md`](README.md).
+
+## Not implemented yet
+
+- Media library (X04) and offline cache (X05) entry points exist as placeholders
+- Technical notes: `docs\需求文档.md` section 9
+
+## Build & run
+
+Requires the .NET 10 SDK (this machine uses a user-level SDK in `%USERPROFILE%\.dotnet`).
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.dotnet;$env:PATH"
+dotnet build FlyFire.DlanPlayer.slnx
+dotnet run --project src/FlyFire.DlanPlayer/FlyFire.DlanPlayer.csproj
+```
+
+On first launch the libVLC runtime (≈77 MB) is downloaded to:
+
+```
+%LOCALAPPDATA%\FlyFire DLAN Player\runtime\libvlc\3.0.21
+```
+
+## LAN discovery & firewall
+
+Device discovery uses UDP 1900 (SSDP) plus HTTP/SOAP to the devices. System proxies are bypassed for LAN requests inside the app. If the firewall blocks discovery, allow the LAN subnet with an elevated PowerShell (rules are not bound to the exe path, so they survive upgrades):
+
+```powershell
+New-NetFirewallRule -DisplayName "FlyFire - allow LAN device responses (192.168/16)" `
+  -Direction Inbound -Action Allow -Protocol UDP -RemoteAddress 192.168.0.0/16 -Profile Any
+New-NetFirewallRule -DisplayName "FlyFire - allow access to LAN devices (192.168/16)" `
+  -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress 192.168.0.0/16 -Profile Any
+```
+
+When casting a **local file**, the app starts a LAN HTTP share on a random high port so the renderer can pull it. If the firewall blocks it, add:
+
+```powershell
+New-NetFirewallRule -DisplayName "FlyFire - local file cast HTTP share" `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPort 49152-65535 -RemoteAddress 192.168.0.0/16 -Profile Private
+```
+
+**Casting notes**: the cast button is enabled only while something is playing locally (or already casting). It runs a ~3 s discovery before listing renderers; local files are published as a LAN HTTP URL, so the renderer must be able to reach this machine. Playback start is aligned with local progress and verified by reading back; afterwards the renderer plays on its own and local play/pause/seek push commands without continuous correction. Local audio is muted while casting and can be restored from the control bar. Diagnostics are written to `%LOCALAPPDATA%\FlyFire DLAN Player\logs\cast.log`.
+
+## Release process
+
+Every version is published into its own directory `publish/<version>/`; historical versions are never overwritten.
+
+The one-command pipeline `tools\auto-release.ps1` compares the csproj `<Version>` with GitHub, commits and pushes, builds the installer and publishes the release. It is idempotent:
+
+```powershell
+# publish if there is a new version, otherwise exit
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\auto-release.ps1
+
+# check only: no commit, no build, no release
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\auto-release.ps1 -DryRun
+```
+
+Prerequisites: `git` and `gh` on PATH with a completed `gh auth login`, .NET SDK 10 and Inno Setup 6 installed.
+
+## Third-party components
+
+- libVLC runtime (bundles FFmpeg): LGPL/GPL plugins, obligations met under GPLv3 as a whole
+- LibVLCSharp / CommunityToolkit.Mvvm / Microsoft.Extensions.DependencyInjection
+- Vosk small Chinese model `vosk-model-small-cn-0.22` for live subtitles, verified against a fixed SHA256
+
+## License
+
+Copyright (C) 2026 HiyouHe
+
+Released under the **GNU General Public License v3.0**; see [`LICENSE`](LICENSE).
+
+You may run, study, modify and redistribute this program; derivative works must be released under the same GPLv3 and ship the complete source to their recipients. Commercial use is allowed under the same terms.
+
+- Source: <https://github.com/HiyouHe/FlyFire-DLAN-Player>
+- Issues: <https://github.com/HiyouHe/FlyFire-DLAN-Player/issues>
+- The installer ships no playback core: the libVLC runtime is downloaded on first launch (multi-source with SHA256 verification), so distributing the installer carries no libVLC redistribution obligation
