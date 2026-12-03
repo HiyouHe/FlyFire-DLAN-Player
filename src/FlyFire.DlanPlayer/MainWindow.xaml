@@ -147,21 +147,22 @@
 
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftColumn" Width="240" MinWidth="160"/>
-                <ColumnDefinition Width="5"/>
+                <ColumnDefinition x:Name="LeftColumn" Width="240"/>
+                <ColumnDefinition Width="0"/>
                 <ColumnDefinition x:Name="CenterColumn" Width="*"/>
-                <ColumnDefinition Width="5"/>
-                <ColumnDefinition x:Name="RightColumn" Width="240" MinWidth="160"/>
+                <ColumnDefinition Width="0"/>
+                <ColumnDefinition x:Name="RightColumn" Width="240"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 左右栏宽度拖动条：松手后写入设置，下次启动沿用 -->
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+            <!-- 分割线占 0 像素（视觉上不占位，靠左右面板自带的 1px 边框分隔），
+                 但拖动条本身伸出 3 像素做热区，鼠标照样能抓 -->
+            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="7" Panel.ZIndex="100"
+                          HorizontalAlignment="Center" VerticalAlignment="Stretch"
                           Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                          DragCompleted="PanelSplitter_DragCompleted"
                           Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
-            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+            <GridSplitter x:Name="RightSplitter" Grid.Column="3" Width="7" Panel.ZIndex="100"
+                          HorizontalAlignment="Center" VerticalAlignment="Stretch"
                           Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                          DragCompleted="PanelSplitter_DragCompleted"
                           Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
 
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}"

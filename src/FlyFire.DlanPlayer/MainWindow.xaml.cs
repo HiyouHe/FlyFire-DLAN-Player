@@ -352,6 +352,7 @@ public partial class MainWindow : Window
         Loaded += MainWindow_Loaded;
         DataContextChanged += MainWindow_DataContextChanged;
         Closed += MainWindow_Closed;
+        Closing += (_, _) => SavePanelWidths();
 
         singleClickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(SingleClickDelayMs) };
         singleClickTimer.Tick += (_, _) =>
@@ -962,14 +963,19 @@ public partial class MainWindow : Window
         RightColumn.Width = new GridLength(viewModel.Settings.RightPanelWidth);
     }
 
-    /// <summary>分隔条松手时记住两栏宽度，下次启动沿用。</summary>
-    private void PanelSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    /// <summary>关窗时把两栏各自的宽度写进设置。</summary>
+    private void SavePanelWidths()
     {
-        if (viewModel is null)
+        if (viewModel is null || viewModel.IsFullscreen)
             return;
 
-        viewModel.Settings.LeftPanelWidth = (int)Math.Round(LeftColumn.ActualWidth);
-        viewModel.Settings.RightPanelWidth = (int)Math.Round(RightColumn.ActualWidth);
+        var left = (int)Math.Round(LeftColumn.ActualWidth);
+        var right = (int)Math.Round(RightColumn.ActualWidth);
+        if (left < 160 || right < 160)
+            return;
+
+        viewModel.Settings.LeftPanelWidth = left;
+        viewModel.Settings.RightPanelWidth = right;
         viewModel.Settings.Save();
     }
 
@@ -1048,7 +1054,7 @@ public partial class MainWindow : Window
             var fullscreen = viewModel?.IsFullscreen == true;
             // 进出全屏都先把浮层控制条收起来，交给鼠标热区重新触发
             HideFullscreenBar();
-            // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后回到用户拖出来的宽度
+            // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后回到用户各自拖出来的宽度
             var savedLeft = viewModel?.Settings.LeftPanelWidth ?? 240;
             var savedRight = viewModel?.Settings.RightPanelWidth ?? 240;
             // 宽度被压到 0 时 MinWidth 会顶回来，全屏期间临时放开下限

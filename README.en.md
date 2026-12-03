@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.59** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.60** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,13 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.60 — side panels resize independently, divider takes no space
+
+- Each side panel now resizes **on its own** and remembers its own width: dragging the left edge only moves the left panel, dragging the right edge only moves the right one. Both default to 240.
+- The 5 px grey divider is gone: the splitter column is 0 px wide, so only the panels' own 1 px borders separate them. The drag hot zone is still there (about 3 px into each side).
+- Widths are written to settings on close and restored on restart and across fullscreen.
+- Verified: left panel to 340, right panel to 300 → `LeftPanelWidth: 340 / RightPanelWidth: 300` → reopened at exactly those widths.
 
 ### 0.0.59 — draggable side panels with remembered widths, and no more duplicated status text
 
