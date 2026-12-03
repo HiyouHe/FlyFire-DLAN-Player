@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.51** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.52** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -67,6 +67,11 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 
 ## Changelog
 
+### 0.0.52 — drag & drop to play, installer pre-accepts the license, right-click no longer toggles playback
+
+- New: **drag a video file anywhere onto the window and it opens and starts playing** — including onto the video surface. The video surface is a separate libVLC child window, so WPF drag-and-drop never sees files dropped on it; both the main window and the video child windows now register OLE drop targets, with the legacy `WM_DROPFILES` path kept as a fallback.
+- New: **the installer pre-selects "I accept the agreement"**, so the license page can be passed with a single "Next" click.
+- Fixed: **right-clicking the video to open the playback menu also toggled playback** (playing turned into paused, paused started playing). The mouse hook compared the button-down message (`WM_RBUTTONDOWN`, 0x0204) as if it were the button-up (0x0205): the menu opened while the button was still held, and releasing it activated the first item, "Play / Pause". It now waits for the real button-up, and any pending single-click toggle timer is cancelled before the menu opens.
 ### 0.0.51 — fullscreen overlay control bar + playback context menu
 
 - New: **fullscreen overlay control bar** — in fullscreen, move the mouse to the bottom of the screen and a control bar appears (prev / play-pause / stop / next, seek bar, duration, volume, subtitle menu, exit fullscreen); it hides about 2 seconds after the pointer leaves.
@@ -212,3 +217,4 @@ You may run, study, modify and redistribute this program; derivative works must 
 - Source: <https://github.com/HiyouHe/FlyFire-DLAN-Player>
 - Issues: <https://github.com/HiyouHe/FlyFire-DLAN-Player/issues>
 - The installer ships no playback core: the libVLC runtime is downloaded on first launch (multi-source with SHA256 verification), so distributing the installer carries no libVLC redistribution obligation
+

@@ -48,7 +48,10 @@ public partial class MainWindow : Window
     private const int WH_MOUSE_LL = 14;
     private const int WM_LBUTTONDOWN = 0x0201;
     private const int WM_MOUSEMOVE = 0x0200;
-    private const int WM_RBUTTONUP = 0x0204;
+    // 必须是 WM_RBUTTONUP(0x0205)：0x0204 是 RBUTTONDOWN。
+    // 在「按下」就弹菜单时，随后弹起的鼠标键会落在菜单第一项（播放/暂停）上把它激活，
+    // 表现为「右键一弹菜单，播放状态就翻转」。
+    private const int WM_RBUTTONUP = 0x0205;
 
     private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -354,6 +357,275 @@ public partial class MainWindow : Window
         mainWindowHandle = new WindowInteropHelper(this).Handle;
         if (PresentationSource.FromVisual(this) is HwndSource source)
             source.AddHook(WndProc);
+
+        // 接受从资源管理器拖入的文件：OLE 拖放目标（主窗口）+ 老式 WM_DROPFILES 兜底，
+        // 视频画面那个 HwndHost 子窗口在 UpdateVideoViews 里再补登记。
+        RegisterOleDropTarget(mainWindowHandle);
+        DragAcceptFiles(mainWindowHandle, true);
+    }
+
+    // ===== 从资源管理器拖入文件即播放 =====
+
+    private const int WM_DROPFILES = 0x0233;
+    private const uint DragQueryFileCount = 0xFFFFFFFF;
+    private const uint DropEffectCopy = 1;
+    private const uint DropEffectNone = 0;
+
+    private readonly HashSet<IntPtr> dropSubclassedWindows = new();
+    private readonly Dictionary<IntPtr, OleFileDropTarget> oleDropTargets = new();
+    private readonly HashSet<IntPtr> oleDropAttempted = new();
+    private static bool oleInitialized;
+    private SUBCLASSPROC? dropSubclassProc;
+    private EnumChildProc? dropEnumProc;
+
+    private delegate IntPtr SUBCLASSPROC(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam,
+        UIntPtr uIdSubclass, IntPtr dwRefData);
+
+    private delegate bool EnumChildProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINTL
+    {
+        public int x;
+        public int y;
+    }
+
+    [ComImport, Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IOleDropTarget
+    {
+        [PreserveSig] int DragEnter(
+            [MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject pDataObj,
+            uint grfKeyState, POINTL pt, ref uint pdwEffect);
+
+        [PreserveSig] int DragOver(uint grfKeyState, POINTL pt, ref uint pdwEffect);
+
+        [PreserveSig] int DragLeave();
+
+        [PreserveSig] int Drop(
+            [MarshalAs(UnmanagedType.Interface)] System.Runtime.InteropServices.ComTypes.IDataObject pDataObj,
+            uint grfKeyState, POINTL pt, ref uint pdwEffect);
+    }
+
+    /// <summary>
+    /// 资源管理器的拖放走 OLE，只靠 DragAcceptFiles 收不到 Drop，
+    /// 所以给主窗口和视频子窗口各注册一个 OLE 拖放目标。
+    /// </summary>
+    private sealed class OleFileDropTarget : IOleDropTarget
+    {
+        private readonly MainWindow owner;
+        private bool hasFiles;
+
+        public OleFileDropTarget(MainWindow owner)
+        {
+            this.owner = owner;
+        }
+
+        public int DragEnter(System.Runtime.InteropServices.ComTypes.IDataObject pDataObj, uint grfKeyState,
+            POINTL pt, ref uint pdwEffect)
+        {
+            hasFiles = TryGetFiles(pDataObj, out var files) && files.Length > 0;
+            pdwEffect = hasFiles ? DropEffectCopy : DropEffectNone;
+            return 0;
+        }
+
+        public int DragOver(uint grfKeyState, POINTL pt, ref uint pdwEffect)
+        {
+            pdwEffect = hasFiles ? DropEffectCopy : DropEffectNone;
+            return 0;
+        }
+
+        public int DragLeave()
+        {
+            hasFiles = false;
+            return 0;
+        }
+
+        public int Drop(System.Runtime.InteropServices.ComTypes.IDataObject pDataObj, uint grfKeyState,
+            POINTL pt, ref uint pdwEffect)
+        {
+            hasFiles = false;
+            var ok = TryGetFiles(pDataObj, out var files) && files.Length > 0;
+            pdwEffect = ok ? DropEffectCopy : DropEffectNone;
+            if (ok)
+                owner.OpenDroppedFile(files[0], files.Length);
+            return 0;
+        }
+
+        private static bool TryGetFiles(System.Runtime.InteropServices.ComTypes.IDataObject? data, out string[] files)
+        {
+            files = Array.Empty<string>();
+            if (data is null)
+                return false;
+            try
+            {
+                var wrapper = new System.Windows.DataObject(data);
+                if (!wrapper.GetDataPresent(System.Windows.DataFormats.FileDrop))
+                    return false;
+                if (wrapper.GetData(System.Windows.DataFormats.FileDrop) is string[] paths && paths.Length > 0)
+                {
+                    files = paths;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"读取拖入数据失败：{ex.Message}");
+            }
+            return false;
+        }
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int OleInitialize(IntPtr pvReserved);
+
+    [DllImport("ole32.dll")]
+    private static extern int RegisterDragDrop(IntPtr hwnd, IOleDropTarget pDropTarget);
+
+    [DllImport("shell32.dll", SetLastError = true)]
+    private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, StringBuilder? lpszFile, uint cch);
+
+    [DllImport("shell32.dll")]
+    private static extern void DragFinish(IntPtr hDrop);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumChildProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("comctl32.dll")]
+    private static extern bool SetWindowSubclass(IntPtr hWnd, SUBCLASSPROC pfnSubclass, UIntPtr uIdSubclass,
+        IntPtr dwRefData);
+
+    [DllImport("comctl32.dll")]
+    private static extern IntPtr DefSubclassProc(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam);
+
+    private void RegisterOleDropTarget(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero || oleDropTargets.ContainsKey(hwnd) || oleDropAttempted.Contains(hwnd))
+            return;
+        oleDropAttempted.Add(hwnd);
+        try
+        {
+            if (!oleInitialized)
+            {
+                OleInitialize(IntPtr.Zero);
+                oleInitialized = true;
+            }
+
+            var target = new OleFileDropTarget(this);
+            var hr = RegisterDragDrop(hwnd, target);
+            if (hr == 0)
+                oleDropTargets[hwnd] = target;
+            else
+                AppLog.Write($"RegisterDragDrop 失败 hwnd={hwnd} hr=0x{hr:X8}");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"登记 OLE 拖放失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 视频画面是 libVLC 的独立子窗口，拖上去时消息落在它身上，
+    /// 所以主窗口和这些子窗口都要登记成拖放目标。
+    /// </summary>
+    private void EnsureDropTargetsOnVideoWindows()
+    {
+        if (mainWindowHandle == IntPtr.Zero)
+            return;
+
+        RegisterOleDropTarget(mainWindowHandle);
+
+        dropSubclassProc ??= DropSubclassProc;
+        dropEnumProc ??= (h, _) =>
+        {
+            if (dropSubclassedWindows.Contains(h))
+                return true;
+
+            var cls = new StringBuilder(256);
+            GetClassName(h, cls, cls.Capacity);
+            var name = cls.ToString();
+            var isVideoSurface =
+                name.StartsWith("VLC video", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Static", StringComparison.OrdinalIgnoreCase);
+            if (!isVideoSurface)
+                return true;
+
+            RegisterOleDropTarget(h);
+            DragAcceptFiles(h, true);
+            if (dropSubclassProc is not null && SetWindowSubclass(h, dropSubclassProc, (UIntPtr)1, IntPtr.Zero))
+                dropSubclassedWindows.Add(h);
+            return true;
+        };
+
+        try
+        {
+            EnumChildWindows(mainWindowHandle, dropEnumProc, IntPtr.Zero);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"登记视频窗口拖放失败：{ex}");
+        }
+    }
+
+    private IntPtr DropSubclassProc(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam,
+        UIntPtr uIdSubclass, IntPtr dwRefData)
+    {
+        if (uMsg == WM_DROPFILES)
+        {
+            HandleDroppedFiles(wParam);
+            return IntPtr.Zero;
+        }
+        return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    private void HandleDroppedFiles(IntPtr hDrop)
+    {
+        try
+        {
+            var count = DragQueryFile(hDrop, DragQueryFileCount, null, 0);
+            string? first = null;
+            for (uint i = 0; i < count; i++)
+            {
+                var length = DragQueryFile(hDrop, i, null, 0);
+                if (length == 0)
+                    continue;
+                var buffer = new StringBuilder((int)length + 1);
+                DragQueryFile(hDrop, i, buffer, (uint)buffer.Capacity);
+                first ??= buffer.ToString();
+            }
+
+            if (!string.IsNullOrWhiteSpace(first))
+                OpenDroppedFile(first, (int)count);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"处理拖入文件失败：{ex}");
+        }
+        finally
+        {
+            try
+            {
+                DragFinish(hDrop);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"DragFinish 失败：{ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 拖进来的文件直接开播，不需要再点一次。
+    /// </summary>
+    private void OpenDroppedFile(string path, int count)
+    {
+        if (string.IsNullOrWhiteSpace(path) || viewModel is null)
+            return;
+        AppLog.Write($"拖入文件：{path}（共 {count} 个）");
+        Activate();
+        _ = viewModel.OpenPathAsync(path);
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
@@ -558,6 +830,14 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // 拖进来的文件：主窗口与视频子窗口都会走到这里（子窗口用子类化转过来）
+        if (msg == WM_DROPFILES)
+        {
+            handled = true;
+            HandleDroppedFiles(wParam);
+            return IntPtr.Zero;
+        }
+
         // 普通最大化限制在工作区避开任务栏；真全屏时不限制，让画面覆盖任务栏。
         // 工作区必须取「窗口当前所在显示器」的，用 SystemParameters.WorkArea 会永远拿到主屏，
         // 双屏下副屏最大化会被限制成主屏尺寸。
@@ -702,6 +982,20 @@ public partial class MainWindow : Window
         var target = shouldShowVideo ? mediaPlayer : null;
         if (VideoView.MediaPlayer != target)
             VideoView.MediaPlayer = target;
+
+        // HwndHost 的子窗口（以及 libVLC 之后创建的 "VLC video output"）是按需生成的，
+        // 起播后再补登记拖放目标，并延后再补一次，确保画面区也能接住拖入的文件。
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(EnsureDropTargetsOnVideoWindows));
+        Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+        {
+            var retry = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            retry.Tick += (_, _) =>
+            {
+                retry.Stop();
+                EnsureDropTargetsOnVideoWindows();
+            };
+            retry.Start();
+        }));
     }
 
     /// <summary>鼠标钩子与 WPF 事件可能同时命中，用时间窗去重避免切换两次。</summary>
@@ -1143,6 +1437,10 @@ public partial class MainWindow : Window
     {
         if (viewModel is null)
             return;
+
+        // 右键前若还挂着一次「单击暂停」的延迟判定，弹菜单的模态消息循环会让它到点执行，
+        // 表现同样是「右键一开菜单就暂停/继续」。这里先取消。
+        singleClickTimer?.Stop();
 
         var vm = viewModel;
         var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));

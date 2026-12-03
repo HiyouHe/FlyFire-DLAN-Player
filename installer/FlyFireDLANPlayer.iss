@@ -368,6 +368,14 @@ begin
   if CurPageID = wpWelcome then
     PlaceWizardOnCursorMonitor();
 
+  { 许可协议页默认勾选「我接受」，省掉用户手动点一下；
+    NextButton 的可用性由协议页自己维护，改完单选按钮要顺手显式打开 }
+  if CurPageID = wpLicense then
+  begin
+    WizardForm.LicenseAcceptedRadio.Checked := True;
+    WizardForm.NextButton.Enabled := True;
+  end;
+
   if CurPageID <> EnvPage.ID then
     Exit;
 
