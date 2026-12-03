@@ -27,7 +27,9 @@ public sealed class ShareBrowseService : IShareBrowseService
 
     // 局域网 DLNA 必须直连，禁用系统代理：否则 192.168 网段的 SOAP 请求会被送到代理并可能返回 403。
     // 复用同一个 HttpClient：以前每次 Browse 都 new 一个再 Dispose，翻目录/刷新一多就把
-    // TIME_WAIT 堆满，表现为"用久了列表刷不出来"。超时按设置动态取值。
+    // TIME_WAIT 堆满，表现为"用久了列表刷不出来"。
+    // 复用后不能再改 Timeout（发过请求就锁死，改会抛 InvalidOperationException），
+    // 固定为「无限」，超时按设置用每请求的 CTS 控制。
     private readonly HttpClient http = new(new SocketsHttpHandler
     {
         UseProxy = false,
@@ -35,8 +37,26 @@ public sealed class ShareBrowseService : IShareBrowseService
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     })
     {
-        Timeout = TimeSpan.FromSeconds(15)
+        Timeout = System.Threading.Timeout.InfiniteTimeSpan
     };
+
+    private int SoapTimeoutSeconds => Math.Clamp(settings.SoapTimeoutSeconds, 3, 60);
+
+    /// <summary>发请求并区分「超时」与「用户取消」，超时抛 TimeoutException 便于上层给出准确提示。</summary>
+    private async Task<HttpResponseMessage> SendCoreAsync(
+        HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(SoapTimeoutSeconds));
+        try
+        {
+            return await http.SendAsync(request, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(loc.Get("DlnaTimeout", SoapTimeoutSeconds));
+        }
+    }
 
     public async Task<ShareBrowsePage> GetSharesAsync(
         DlanDevice device, string objectId = "0", int startingIndex = 0,
@@ -71,8 +91,7 @@ public sealed class ShareBrowseService : IShareBrowseService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#Browse\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
-        http.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60));
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await SendCoreAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(

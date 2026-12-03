@@ -224,15 +224,30 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         var length = info.Length;
         long start = 0, end = length - 1;
 
-        if (range is not null && length > 0)
+        // 空文件没有任何可满足的范围：直接回完整响应（0 字节），不要回"206 却没有 Content-Range"的非法响应
+        if (length == 0)
+        {
+            await WriteResponseAsync(stream, "200 OK", ContentType(filePath), null);
+            return;
+        }
+
+        if (range is not null)
         {
             var suffixOnly = range.Value.Start is null && range.Value.End is long;
             if (suffixOnly)
             {
                 // Range: bytes=-500 = 只要最后 500 字节。以前被当成 0-500，
                 // 渲染器"拖到末尾"会拿到文件开头，表现为卡住或直接结束。
-                var tail = Math.Clamp(range.Value.End!.Value, 1, Math.Max(1, length));
-                start = length - tail;
+                var tail = range.Value.End!.Value;
+                if (tail <= 0)
+                {
+                    // bytes=-0 是"最后 0 字节"，规范里属于不可满足，必须 416
+                    await WriteResponseAsync(stream,
+                        $"416 Range Not Satisfiable\r\nContent-Range: bytes */{length}", null, null);
+                    return;
+                }
+
+                start = Math.Max(0, length - Math.Min(tail, length));
                 end = length - 1;
             }
             else
@@ -248,11 +263,11 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
                 if (range.Value.Start is long s2)
                     start = Math.Max(0, s2);
                 if (range.Value.End is long e)
-                    end = Math.Clamp(e, start, Math.Max(0, length - 1));
+                    end = Math.Clamp(e, start, length - 1);
             }
         }
 
-        var contentLength = length == 0 ? 0 : end - start + 1;
+        var contentLength = end - start + 1;
         var status = range is null ? "200 OK" : "206 Partial Content";
         var mime = ContentType(filePath);
         var headers = new StringBuilder();
@@ -306,18 +321,23 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
     /// <summary>
     /// DLNA contentFeatures 串：OP=01 表示支持 Range 随机定位，CI=0 表示不转码，
     /// FLAGS 用标准 streaming 位。渲染器据此决定能否拖动进度。
+    /// PN（协议名）只在确定的情况给：空值 `DLNA.ORG_PN=` 会被严格实现的接收端判成非法头直接拒流；
+    /// 视频的真实 profile/level 我们没有探测，写一个错的（比如把 1080p 标成 SD 档 AVC_MP4_MP_SD）
+    /// 比不写更容易被电视拒绝。
     /// </summary>
-    private static string BuildContentFeatures(string mime) =>
-        $"DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000;DLNA.ORG_PN={PnForMime(mime)}";
+    private static string BuildContentFeatures(string mime)
+    {
+        const string baseFeatures =
+            "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+        var pn = PnForMime(mime);
+        return string.IsNullOrEmpty(pn) ? baseFeatures : baseFeatures + ";DLNA.ORG_PN=" + pn;
+    }
 
     private static string PnForMime(string mime) => mime switch
     {
-        "video/mp4" => "AVC_MP4_MP_SD_AAC_MULT5",
-        "video/mpeg" => "MPEG_PS_PAL",
-        "video/x-matroska" => string.Empty,
         "audio/mpeg" => "MP3",
-        "audio/mp4" => "AAC_ISO_320",
         "audio/wav" => "LPCM",
+        "audio/mp4" => "AAC_ISO_320",
         _ => string.Empty
     };
 

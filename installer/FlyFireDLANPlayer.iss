@@ -500,7 +500,9 @@ begin
   // 双击媒体文件还会弹"找不到应用"
   if CurUninstallStep = usUninstall then
   begin
-    // 逐个清掉本程序在扩展名下写的「打开方式」候选值，以及被我们接管的默认值
+    // 逐个清掉本程序在扩展名下写的「打开方式」候选值，以及被我们接管的默认值。
+    // 注意：这份清单必须与 FileAssociationService.MediaExtensions 保持一致，
+    // 新增格式时两处都要改（安装脚本里没法直接引用 C# 常量）。
     Exts := ['mp4', 'mkv', 'avi', 'mov', 'flv', 'f4v', 'ts', 'm2ts', 'mts', 'webm',
              'wmv', 'asf', 'mpg', 'mpeg', 'vob', 'rmvb', 'rm', '3gp', 'ogv', 'divx',
              'mp3', 'flac', 'aac', 'wav', 'm4a', 'opus', 'ogg', 'wma', 'ape', 'm3u', 'm3u8'];
@@ -511,6 +513,14 @@ begin
       if RegQueryStringValue(HKCU, ExtKey, '', DefaultProg) and
          (CompareText(DefaultProg, 'FlyFireDLANPlayer.Media') = 0) then
         RegDeleteValue(HKCU, ExtKey, '');
+      // Win10/11 真正生效的是 UserChoice（带哈希，程序写不了但能删）。如果它还指着本程序，
+      // 卸载后双击媒体文件会弹"选择打开方式"，所以这里尝试删掉，失败也无所谓。
+      if RegQueryStringValue(HKCU,
+           'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.' + Exts[I] + '\UserChoice',
+           'ProgId', DefaultProg) and
+         (CompareText(DefaultProg, 'FlyFireDLANPlayer.Media') = 0) then
+        RegDeleteKeyIncludingSubkeys(HKCU,
+          'Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.' + Exts[I] + '\UserChoice');
     end;
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\FlyFireDLANPlayer.Media');
     Log('已清理文件关联：ProgId + ' + IntToStr(GetArrayLength(Exts)) + ' 个扩展名');

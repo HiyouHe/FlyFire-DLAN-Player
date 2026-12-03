@@ -198,6 +198,9 @@ public sealed class UrlMediaService : IUrlMediaService
             pageRequest.Headers.TryAddWithoutValidation(
                 "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlyFire DLAN Player");
             using var pageResponse = await HtmlClient.SendAsync(pageRequest, cancellationToken);
+            // SendAsync 不像 GetStringAsync 那样对非 2xx 抛异常：不显式校验的话，
+            // 404/403 的错误页会被当成网页正文去匹配播放地址，用户只会看到"没找到地址"
+            pageResponse.EnsureSuccessStatusCode();
             html = await pageResponse.Content.ReadAsStringAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

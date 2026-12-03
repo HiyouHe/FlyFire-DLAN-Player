@@ -371,6 +371,18 @@ public partial class MainWindow : Window
             try
             {
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var now = DateTime.UtcNow;
+
+                // 时间戳+双击判定必须放在最前面：窗口在后台时，第一次点击只负责激活窗口，
+                // 钩子紧接着就提前返回了。若跳过记录，"从别的程序点回播放器再立刻双击画面"
+                // 会因为找不到上一次点击而被判成单击，用户得再双击一次才能进全屏。
+                var isDouble =
+                    (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
+                    Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
+                    Math.Abs(data.Pt.Y - lastMouseDownY) <= DoubleClickDistancePx;
+                lastMouseDownTime = now;
+                lastMouseDownX = data.Pt.X;
+                lastMouseDownY = data.Pt.Y;
 
                 // 性能前提：这是 WH_MOUSE_LL 全局钩子，整个系统每一次左键都会进到这里。
                 // 先做最便宜的一次判断——前台窗口不是主窗口就直接放行，绝不在别的程序里
@@ -378,8 +390,6 @@ public partial class MainWindow : Window
                 var foreground = GetForegroundWindow();
                 if (foreground == IntPtr.Zero || foreground != mainWindowHandle)
                     return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
-
-                var now = DateTime.UtcNow;
 
                 // 诊断：确认本次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
                 var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
@@ -418,14 +428,6 @@ public partial class MainWindow : Window
                 var isMainWindowHit =
                     (rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle) ||
                     (ownerWnd != IntPtr.Zero && ownerWnd == mainWindowHandle);
-
-                var isDouble =
-                    (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
-                    Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
-                    Math.Abs(data.Pt.Y - lastMouseDownY) <= DoubleClickDistancePx;
-                lastMouseDownTime = now;
-                lastMouseDownX = data.Pt.X;
-                lastMouseDownY = data.Pt.Y;
 
                 if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
                 {
@@ -484,15 +486,13 @@ public partial class MainWindow : Window
             var line = $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}";
             lock (DoubleClickLogGate)
             {
-                // 钩子线程和 UI 线程都会写，必须串行；并且要限长，否则会一路涨到几百 MB
+                // 钩子线程和 UI 线程都会写，必须串行；并且要限长，否则会一路涨到几百 MB。
+                // 轮转只做"删掉重来"，绝不读全文再重写：这段代码跑在 WH_MOUSE_LL 回调里，
+                // 超过 LowLevelHooksTimeout（默认 300 ms）Windows 会直接摘掉钩子，
+                // 表现就是"双击全屏某次之后彻底失灵"，且不报错。
                 const long maxBytes = 512 * 1024;
                 if (File.Exists(path) && new FileInfo(path).Length > maxBytes)
-                {
-                    var text = File.ReadAllText(path);
-                    var keepFrom = text.Length / 2;
-                    var newline = text.IndexOf(Environment.NewLine, keepFrom, StringComparison.Ordinal);
-                    File.WriteAllText(path, newline >= 0 ? text[(newline + Environment.NewLine.Length)..] : text[keepFrom..]);
-                }
+                    File.Delete(path);
                 File.AppendAllText(path, line);
             }
         }

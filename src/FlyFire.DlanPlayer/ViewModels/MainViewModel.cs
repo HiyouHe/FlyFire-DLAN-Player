@@ -142,8 +142,8 @@ public sealed partial class MainViewModel : ObservableObject
         eqEnabled = settingsService.EqEnabled;
         selectedEqPresetIndex = Math.Clamp(settingsService.EqPreset, 0, EqProfiles.Count - 1);
         volumeNormalize = settingsService.VolumeNormalize;
-        // 文件关联当前状态（默认程序是否已是本播放器），设置页据此显示提示
-        isDefaultPlayer = fileAssociationService.IsDefault;
+        // 文件关联当前状态（有多少格式真正指向本播放器），设置页据此显示提示
+        RefreshAssociationState();
         // 启动自动恢复上次播放列表（只填面板，不播放、不改变当前播放、不抢切集序列）
         foreach (var saved in playlistService.Load())
             PlaylistItems.Add(saved);
@@ -451,13 +451,35 @@ public sealed partial class MainViewModel : ObservableObject
     // —— 文件关联 ——
     [ObservableProperty] private bool isDefaultPlayer;
 
-    /// <summary>设置页展示的「当前状态」文案。</summary>
-    public string AssociationHint => IsDefaultPlayer ? L("AssocIsDefault") : L("AssocNotDefault");
+    /// <summary>已真正指向本播放器的扩展名数量（Win10/11 上不可能 31 个全中）。</summary>
+    [ObservableProperty] private int associatedExtensionCount;
+
+    /// <summary>声明支持的扩展名总数。</summary>
+    [ObservableProperty] private int associationExtensionTotal;
+
+    /// <summary>设置页展示的「当前状态」文案：全中是"已设为默认"，部分生效回显 x/31。</summary>
+    public string AssociationHint => AssociatedExtensionCount switch
+    {
+        0 => L("AssocNotDefault"),
+        var n when n >= AssociationExtensionTotal => L("AssocIsDefault"),
+        var n => L("AssocPartial", n, AssociationExtensionTotal)
+    };
 
     /// <summary>已声明的扩展名清单，设置页直接铺出来给用户看，不用猜「到底支持哪些」。</summary>
     public string AssociationExtensionsText => string.Join(" ", fileAssociationService.Extensions);
 
     partial void OnIsDefaultPlayerChanged(bool value) => OnPropertyChanged(nameof(AssociationHint));
+    partial void OnAssociatedExtensionCountChanged(int value) => OnPropertyChanged(nameof(AssociationHint));
+    partial void OnAssociationExtensionTotalChanged(int value) => OnPropertyChanged(nameof(AssociationHint));
+
+    /// <summary>重新读取注册表，刷新「哪些格式已经真正用本播放器打开」的统计。</summary>
+    private void RefreshAssociationState()
+    {
+        var (matched, total) = fileAssociationService.DefaultCoverage;
+        AssociationExtensionTotal = total;
+        AssociatedExtensionCount = matched;
+        IsDefaultPlayer = matched > 0;
+    }
 
     /// <summary>可选字幕轨（“关闭” + 内嵌轨 + 运行中加载的外挂轨）。菜单打开时读取。</summary>
     public IReadOnlyList<SubtitleTrackOption> SubtitleTracks => playbackService.GetSubtitleTracks();
@@ -1041,14 +1063,16 @@ public sealed partial class MainViewModel : ObservableObject
             var shares = new List<MediaItem>();
             var page = await shareService.GetSharesAsync(device, objectId);
             shares.AddRange(page.Items);
-            var mayHaveMore = shares.Count < page.TotalMatches || page.Items.Count >= 200;
+            // 是否还有下一页只认服务端给的 TotalMatches（设备不报总数时它已按"本页是否装满"推断过），
+            // 这里不再另设阈值，避免和「共享每页条数」设置打架。
+            var mayHaveMore = shares.Count < page.TotalMatches;
             for (var guard = 0; guard < 20 && mayHaveMore; guard++)
             {
                 var next = await shareService.GetSharesAsync(device, objectId, shares.Count);
                 if (next.Items.Count == 0)
                     break;
                 shares.AddRange(next.Items);
-                mayHaveMore = shares.Count < next.TotalMatches || next.Items.Count >= 200;
+                mayHaveMore = shares.Count < next.TotalMatches;
             }
 
             MediaItems.Clear();
@@ -1841,12 +1865,16 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        // 以注册表真实状态为准：Win10/11 上 UserChoice 抢占不了，这里如实回显"未设为默认"，
-        // 同时提示用户刚才弹出的系统页面里去选，避免"提示成功但其实没生效"。
-        IsDefaultPlayer = fileAssociationService.IsDefault;
-        StatusText = fileAssociationService.OpenedSystemSettings && !IsDefaultPlayer
-            ? L("StatusAssocSystemPage")
-            : L("StatusAssocDefaultOn");
+        // 以注册表真实状态为准：Win10/11 上 UserChoice 抢不过来，程序只能写 Classes 的兜底值，
+        // 所以这里回显"实际生效几个格式 + 去系统页面里接着选"，不做"提示成功但没生效"的假象。
+        RefreshAssociationState();
+        StatusText = AssociatedExtensionCount switch
+        {
+            0 when fileAssociationService.OpenedSystemSettings => L("StatusAssocSystemPage"),
+            0 => L("StatusAssocDefaultOn"),
+            var n when n >= AssociationExtensionTotal => L("StatusAssocDefaultOn"),
+            var n => L("StatusAssocPartial", n, AssociationExtensionTotal)
+        };
     }
 
     /// <summary>撤销默认：只删自己写过的值，原本指向别的播放器的扩展名保持不动。</summary>
@@ -1862,7 +1890,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsDefaultPlayer = false;
+        RefreshAssociationState();
         StatusText = L("StatusAssocCleared");
     }
 

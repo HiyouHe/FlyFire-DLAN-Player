@@ -12,7 +12,14 @@ public interface IFileAssociationService
     /// <summary>ProgId 的 open 命令是否已经指向当前 exe（换目录后会自动更新）。</summary>
     bool IsRegistered { get; }
 
-    /// <summary>是否已把这些扩展名的默认程序都指向本播放器（按系统实际生效的 UserChoice 判断）。</summary>
+    /// <summary>
+    /// 真正生效的默认程序里，有多少个扩展名已经指向本播放器。
+    /// Win10/11 的 UserChoice 只能用户在系统界面里逐个选择，31 个格式全中几乎不可能，
+    /// 所以界面按「x/31」回显，而不是一个非黑即白的 bool。
+    /// </summary>
+    (int Matched, int Total) DefaultCoverage { get; }
+
+    /// <summary>是否有至少一个扩展名已经真正用本播放器打开。</summary>
     bool IsDefault { get; }
 
     /// <summary>最近一次 SetDefault(true) 是否因为 Win10/11 限制而改为打开系统「默认应用」页。</summary>

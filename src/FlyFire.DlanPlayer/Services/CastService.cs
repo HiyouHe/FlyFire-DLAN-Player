@@ -31,6 +31,9 @@ public sealed class CastService : ICastService
     // 局域网 DLNA 必须直连，禁用系统代理；超时按设置动态取值。
     // HttpClient 必须复用：投屏诊断每 15 秒一次、每次拖动进度条再来一次，
     // 每次 new + Dispose 会把 TIME_WAIT 堆满，长时间使用后投屏会突然"没反应"。
+    // 注意：复用后绝不能改 Timeout —— HttpClient 一旦发过请求就锁死
+    // （InvalidOperationException: This instance has already started one or more requests），
+    // 所以这里固定为「无限」，每次请求用自己的 CTS 控制超时。
     private readonly HttpClient http = new(new SocketsHttpHandler
     {
         UseProxy = false,
@@ -38,8 +41,36 @@ public sealed class CastService : ICastService
         PooledConnectionLifetime = TimeSpan.FromMinutes(2)
     })
     {
-        Timeout = TimeSpan.FromSeconds(15)
+        Timeout = System.Threading.Timeout.InfiniteTimeSpan
     };
+
+    private int SoapTimeoutSeconds => Math.Clamp(settings.SoapTimeoutSeconds, 3, 60);
+
+    private CancellationTokenSource CreateSoapTimeout(CancellationToken outer)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        cts.CancelAfter(TimeSpan.FromSeconds(SoapTimeoutSeconds));
+        return cts;
+    }
+
+    /// <summary>
+    /// 发 SOAP 请求并统一处理超时。取消（含超时）与「用户主动取消」要区分开：
+    /// 前者对用户是"设备没响应"，后者是正常的操作中断，不该报警。
+    /// </summary>
+    private async Task<HttpResponseMessage> SendCoreAsync(
+        HttpRequestMessage request, string action, CancellationToken cancellationToken)
+    {
+        using var timeout = CreateSoapTimeout(cancellationToken);
+        try
+        {
+            return await http.SendAsync(request, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            CastLog.Write($"SOAP {action} 超时（{SoapTimeoutSeconds}s）");
+            throw new TimeoutException(loc.Get("DlnaTimeout", SoapTimeoutSeconds));
+        }
+    }
 
     public async Task CastAsync(
         DlanDevice device, MediaItem media, long startSeconds = 0,
@@ -346,8 +377,8 @@ public sealed class CastService : ICastService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#{action}\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
-        http.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60));
-        using var response = await http.SendAsync(request, cancellationToken);
+        // 超时交给本次请求的 CTS：共享客户端不能再改 Timeout（见字段注释）
+        using var response = await SendCoreAsync(request, action, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
         {

@@ -36,6 +36,20 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         "ssdp:all"
     ];
 
+    /// <summary>
+    /// 拉设备描述文件的共享客户端：直连（不走系统代理）、4 秒超时、连接 2 分钟回收。
+    /// 生命周期跟着进程走，绝不 Dispose —— 后台解析任务可能比 DiscoverAsync 活得久。
+    /// </summary>
+    private static readonly HttpClient DescriptionClient = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        Proxy = null,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(4)
+    };
+
     public Task<IReadOnlyList<DlanDevice>> DiscoverAsync(CancellationToken cancellationToken = default)
     {
         var window = TimeSpan.FromSeconds(Math.Clamp(settings.DiscoveryWindowSeconds, 2, 30));
@@ -117,10 +131,9 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         await SendMSearchAsync();
 
         // 局域网 DLNA 必须直连，禁用系统代理：否则 192.168 网段的 HTTP 请求会被送到代理并可能返回 403。
-        using var http = new HttpClient(new HttpClientHandler { UseProxy = false, Proxy = null })
-        {
-            Timeout = TimeSpan.FromSeconds(4)
-        };
+        // 客户端必须复用且不能 Dispose：后台解析任务在方法返回后仍可能在跑，
+        // 以前 `using` 掉客户端会让这些任务全部失败、设备停在无 ControlURL 的占位状态。
+        var http = DescriptionClient;
         var deadline = DateTime.UtcNow + searchWindow;
 
         while (DateTime.UtcNow < deadline && !cancellationToken.IsCancellationRequested)

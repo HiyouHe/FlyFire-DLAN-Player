@@ -338,8 +338,9 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     }
 
     /// <summary>
-    /// 把指定的音频输出设备应用到播放器。OnError 会被重放：起播前和起播后各调一次，
-    /// 因为 libVLC 只有在音频输出存在时才会接受设备切换。
+    /// 把指定的音频输出设备应用到播放器。起播前和起播后各调一次：
+    /// libVLC 只有在音频输出已经建好时才会真正接受设备切换。
+    /// desiredAudioDevice 为空表示"系统默认"，同样要下发一次以撤销之前的指定设备。
     /// </summary>
     private void ApplyAudioDevice(MediaPlayer? player)
     {
@@ -348,10 +349,13 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
         try
         {
-            // SetOutputDevice(deviceId, module)：module 传 null 表示沿用当前音频输出模块；
-            // 用 string.Empty 而不是 null!，避免可空压断后把 null 传进 native 造成未定义行为
-            var deviceId = string.IsNullOrWhiteSpace(desiredAudioDevice) ? string.Empty : desiredAudioDevice;
-            player.SetOutputDevice(deviceId, string.Empty);
+            // 两个参数都不能想当然（libvlc 3.0.21 本机实测结论）：
+            //   module：只有 NULL 才是"立刻切到该设备"，传 "" 或模块名只会存配置、永不生效；
+            //   deviceId：传 "" 表示恢复系统默认输出，传 NULL 会被 libvlc 忽略（设备不变）。
+            // SetOutputDevice 两个参数都声明为不可空，这里的 null 是有意传的 NULL。
+#pragma warning disable CS8625
+            player.SetOutputDevice(desiredAudioDevice ?? string.Empty, null);
+#pragma warning restore CS8625
         }
         catch
         {

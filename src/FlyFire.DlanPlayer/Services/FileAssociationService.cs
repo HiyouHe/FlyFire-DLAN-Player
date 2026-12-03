@@ -55,23 +55,28 @@ public sealed class FileAssociationService : IFileAssociationService
         }
     }
 
-    public bool IsDefault
+    /// <summary>是否有至少一个扩展名已经真正用本播放器打开（Win10/11 上不可能全中）。</summary>
+    public bool IsDefault => DefaultCoverage.Matched > 0;
+
+    /// <summary>
+    /// 统计真正生效的默认程序里有多少个指向本播放器。
+    /// 只读 UserChoice 会得到一个恒为 0 的结果（系统不让程序写），
+    /// 所以 31 个格式全中只作为"全部接管"的加分描述，界面按 x/31 回显。
+    /// </summary>
+    public (int Matched, int Total) DefaultCoverage
     {
         get
         {
             try
             {
-                foreach (var ext in MediaExtensions)
-                {
-                    if (!string.Equals(ReadEffectiveDefault(ext), ProgId, StringComparison.OrdinalIgnoreCase))
-                        return false;
-                }
-                return true;
+                var matched = MediaExtensions.Count(ext =>
+                    string.Equals(ReadEffectiveDefault(ext), ProgId, StringComparison.OrdinalIgnoreCase));
+                return (matched, MediaExtensions.Length);
             }
             catch (Exception ex)
             {
                 AppLog.Write($"读取默认播放器状态失败：{ex.Message}");
-                return false;
+                return (0, MediaExtensions.Length);
             }
         }
     }
