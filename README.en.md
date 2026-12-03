@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.57** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.58** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,13 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.58 — casting finally starts where you are: MKV and friends are cast as-is instead of remuxed to TS
+
+- Fixed: **films in MKV/AVI always started from the beginning on the TV.** 0.0.57 assumed the TV "wouldn't take MKV" and remuxed everything to TS; TS has no time index, so the TV accepted the `Seek` and echoed the right number back but actually restarted at 0. Casting now **shares the original file whenever it can**, and only remuxes "MP4 with a trailing moov" (where the TV has to download the whole file before it can start).
+- Win: no more multi-minute remux (4.3 GB MKV took 2 minutes and 4.7 GB of disk), casting is instant, and both the start position and dragging are exact.
+- Verified with a 4.3 GB 1080p H.265 + EAC3 MKV on real hardware: `start check target=277s read-back=277s`, TV `RelTime=00:04:44` (start + 7 s of playback); dragging to 6164 s put the TV at `01:42:44`, no remux, no interruption. For comparison, the same file as a remuxed TS read back 216 s for a 216 s seek but actually played from 00:00:21.
+- Improved: the receiver duration is now retried up to 3 times (devices report the previous media's URI/duration right after switching), so the status bar is less likely to show only the TV position without a total duration.
 
 ### 0.0.57 — casting fixed at the root: whole-file casting, this PC as the remote, the TV keeps playing after you quit
 

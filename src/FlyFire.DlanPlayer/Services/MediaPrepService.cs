@@ -7,9 +7,11 @@ namespace FlyFire.DlanPlayer.Services;
 
 /// <summary>
 /// 整片投屏的素材准备：
-/// 1) MP4（moov 在前）或 TS → 直接投原文件，零准备，电视拿到完整时长；
-/// 2) 其他封装（MKV/RMVB/AVI/moov 在尾的 MP4 等）→ 用 libVLC 做一次整片重封装成 TS，
-///    只在第一次做（按 路径+大小+修改时间 缓存），之后直接复用。
+/// 1) 绝大多数容器（MP4 且 moov 在前、MKV、TS、MOV、WEBM、AVI 等）直接投原文件，零准备；
+/// 2) 只有「moov 在尾的 MP4」才重封装成 TS——这种文件电视要下完整部才能起播，本来就是坏的；
+///    其他容器如果重封装成 TS，虽然能顺序播，但 TS 没有索引，Seek 会失效（实测：同一部
+///    MKV H.265 直投，Seek 216s 电视读回 217s；重封装成 TS 后 Seek 216s，电视回读对、
+///    实际却从片头播），所以能直投的一律直投。
 /// 以前每 10 分钟切一段会不断制造边界中断，整片投出去后由电视自己播到底，本程序只当遥控器。
 /// </summary>
 public sealed class MediaPrepService : IMediaPrepService
@@ -47,22 +49,17 @@ public sealed class MediaPrepService : IMediaPrepService
         {
             var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
 
-            // 原文件直投：MP4 系且 moov 在前（moov 在尾的话电视要等整段下载完才能开播），或本来就是 TS
-            if (ext is ".mp4" or ".m4v" or ".ts")
+            // 直投优先。实测同一部 H.265 MKV：直投原文件，Seek 216s 电视读回 217s、画面同步跳；
+            // 重封装成 TS 后，Seek 虽然回读正确，电视实际从片头重播（TS 没有时间索引，跳不了）。
+            // 所以除「moov 在尾的 MP4」外全部直投，重封装只留给那种必须下完整部才能起播的文件。
+            if (ext is ".mp4" or ".m4v" or ".mov" && !HasMoovBeforeMdat(sourcePath))
             {
-                if (ext == ".ts" || HasMoovBeforeMdat(sourcePath))
-                {
-                    CastLog.Write($"整片直投：原文件可用（{Path.GetFileName(sourcePath)}，{ext}）");
-                    return new CastPreparedMedia(sourcePath, CastPrepKind.Direct);
-                }
-                CastLog.Write($"整片直投：MP4 的 moov 在尾部，需要整片重封装（{Path.GetFileName(sourcePath)}）");
-            }
-            else
-            {
-                CastLog.Write($"整片直投：{ext} 封装电视多半不认，准备整片重封装（{Path.GetFileName(sourcePath)}）");
+                CastLog.Write($"整片直投：MP4 的 moov 在尾部，需整片重封装（{Path.GetFileName(sourcePath)}）");
+                return await RepackWholeAsync(sourcePath, progress, cancellationToken).ConfigureAwait(false);
             }
 
-            return await RepackWholeAsync(sourcePath, progress, cancellationToken).ConfigureAwait(false);
+            CastLog.Write($"整片直投：原文件直接共享（{Path.GetFileName(sourcePath)}，{ext}）");
+            return new CastPreparedMedia(sourcePath, CastPrepKind.Direct);
         }
         catch (OperationCanceledException)
         {

@@ -2346,17 +2346,21 @@ public sealed partial class MainViewModel : ObservableObject
                 CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={mediaToCast.Uri} 起点={startSeconds}s 直链");
             }
 
-            // 本机探不到时长时（部分 4K 大文件 libVLC 解析超时），用接收端读到的真实时长兜底：
-            // 状态栏要能显示「电视 46:41 / 2:02:21」，而不是只有半截。
-            // 设备刚切媒体时可能仍报上一条的时长，所以做两轮并校验 TrackURI。
+            // 本机探不到时长时（部分大文件 libVLC 解析超时，实测 4.3 GB H.265 MKV 也会给 0），
+            // 用接收端读到的真实时长兜底：状态栏要能显示「电视 46:41 / 2:43:08」，而不是只有半截。
+            // 设备刚切媒体时会先报上一条的 URI/时长，所以多试几轮，每轮都校验 TrackURI。
             if (sourceDurationSeconds <= 0)
             {
-                var reported = await castService.GetMediaDurationSecondsAsync(device, mediaToCast.Uri, startSeconds);
-                if (reported is not > 0)
+                long? reported = null;
+                for (var attempt = 1; attempt <= 3; attempt++)
                 {
-                    await Task.Delay(900);
                     reported = await castService.GetMediaDurationSecondsAsync(device, mediaToCast.Uri, startSeconds);
+                    if (reported is > 0)
+                        break;
+                    if (attempt < 3)
+                        await Task.Delay(900);
                 }
+
                 if (reported is > 0)
                 {
                     sourceDurationSeconds = reported.Value;
