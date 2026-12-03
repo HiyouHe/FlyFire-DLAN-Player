@@ -126,29 +126,10 @@ public sealed class SettingsService : ISettingsService
     {
         try
         {
-            var dir = Path.GetDirectoryName(SettingsPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-
             // 原子写：直接覆盖时如果断电/崩溃写到一半，settings.json 就成半截 JSON，
             // 下次启动解析失败会静默回落默认值，用户所有偏好全丢。
-            var temp = SettingsPath + ".tmp";
-            File.WriteAllText(temp, json);
-            try
-            {
-                if (File.Exists(SettingsPath))
-                    File.Replace(temp, SettingsPath, null);
-                else
-                    File.Move(temp, SettingsPath);
-            }
-            catch (Exception ex)
-            {
-                // 目标被占用 / 杀软锁定 / 跨卷时 File.Replace 会失败：退回整体覆盖，
-                // 至少把设置写进去，不要留一个 .tmp 和"设置静默丢失"。
-                AppLog.Write($"设置原子写失败，改用直接覆盖：{ex.GetType().Name} {ex.Message}");
-                File.Move(temp, SettingsPath, overwrite: true);
-            }
+            JsonFileStore.WriteAtomic(SettingsPath, json);
         }
         catch
         {

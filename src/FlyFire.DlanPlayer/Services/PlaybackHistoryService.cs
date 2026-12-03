@@ -154,10 +154,9 @@ public sealed class PlaybackHistoryService : IPlaybackHistoryService
     {
         try
         {
-            var dir = Path.GetDirectoryName(HistoryPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllText(HistoryPath, JsonSerializer.Serialize(entries.Values.ToList(), JsonOptions));
+            // 原子写：history.json 被截断时 Load 会静默回退成空历史，
+            // 用户只看到"继续观看"全部消失，所以不能裸写。
+            JsonFileStore.WriteAtomic(HistoryPath, JsonSerializer.Serialize(entries.Values.ToList(), JsonOptions));
             dirty = false;
             lastSaveUtc = DateTime.UtcNow;
         }

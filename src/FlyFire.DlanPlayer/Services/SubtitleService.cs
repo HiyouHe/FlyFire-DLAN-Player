@@ -45,6 +45,13 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
     private string currentText = string.Empty;
     private bool disposed;
 
+    /// <summary>
+    /// 正在停止的标志（0=运行中，1=正在停）。WASAPI 采集回调跑在独立线程上，
+    /// 已经进入回调的那次调用不会被退订撤销，Stop() 释放 recognizer 时会与之竞态，
+    /// 这个标志让停用后的回调立刻返回。
+    /// </summary>
+    private volatile int stopping;
+
     public SubtitleService(ISettingsService settings, ILocalizationService localization)
     {
         this.settings = settings;
@@ -165,6 +172,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             recognizer = new VoskRecognizer(model, TargetSampleRate);
             recognizer.SetWords(false);
 
+            stopping = 0;
             var cap = new WasapiLoopbackCapture();
             cap.DataAvailable += OnDataAvailable;
             cap.StartRecording();
@@ -185,6 +193,12 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
 
     public void Stop()
     {
+        // 顺序很关键：先置标志并摘掉 recognizer 引用，让仍在回调里的那一次调用立刻收手；
+        // 再停录、释放采集器，最后才释放 recognizer。以前的顺序是"释放采集器 → 释放 recognizer"，
+        // 回调线程可能正拿着 recognizer 调 AcceptWaveform，撞上 ObjectDisposedException，
+        // 而回调没有异常保护，异常会从捕获线程直落 AppDomain.UnhandledException → 进程退出。
+        stopping = 1;
+
         var cap = capture;
         capture = null;
         if (cap is not null)
@@ -198,38 +212,66 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
             {
                 // 设备已断开时忽略
             }
-            cap.Dispose();
         }
 
-        recognizer?.Dispose();
+        var rec = recognizer;
         recognizer = null;
+
+        if (cap is not null)
+        {
+            try
+            {
+                cap.Dispose();
+            }
+            catch
+            {
+                // 设备已断开时忽略
+            }
+        }
+
+        rec?.Dispose();
+
         ModelStatus = loc.Get("SubStopped");
         UpdateText(string.Empty);
     }
 
     private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
-        var rec = recognizer;
-        if (rec is null || e.BytesRecorded <= 0)
-            return;
-
-        var pcm = ResampleTo16kMono(e.Buffer, e.BytesRecorded, capture?.WaveFormat);
-        if (pcm.Length == 0)
-            return;
-
-        // Vosk 的 AcceptWaveForm 要求按帧送入；partial 结果实时刷新，最终文本逐句定格
-        if (rec.AcceptWaveform(pcm, pcm.Length))
+        // 整个回调必须有异常兜底：这里跑在 WASAPI 采集线程上，
+        // 一旦抛出就走 AppDomain.UnhandledException，整个程序直接退出。
+        try
         {
-            var result = rec.Result();
-            var text = ExtractText(result);
-            if (!string.IsNullOrWhiteSpace(text))
-                UpdateText(text);
+            if (stopping != 0)
+                return;
+
+            var rec = recognizer;
+            if (rec is null || e.BytesRecorded <= 0)
+                return;
+
+            var pcm = ResampleTo16kMono(e.Buffer, e.BytesRecorded, capture?.WaveFormat);
+            if (pcm.Length == 0)
+                return;
+
+            // Vosk 的 AcceptWaveForm 要求按帧送入；partial 结果实时刷新，最终文本逐句定格
+            if (rec.AcceptWaveform(pcm, pcm.Length))
+            {
+                var result = rec.Result();
+                var text = ExtractText(result);
+                if (!string.IsNullOrWhiteSpace(text))
+                    UpdateText(text);
+            }
+            else if (settings.SubtitleShowPartial)
+            {
+                var partial = ExtractText(rec.PartialResult());
+                if (!string.IsNullOrWhiteSpace(partial))
+                    UpdateText(partial + " …");
+            }
         }
-        else if (settings.SubtitleShowPartial)
+        catch (Exception ex)
         {
-            var partial = ExtractText(rec.PartialResult());
-            if (!string.IsNullOrWhiteSpace(partial))
-                UpdateText(partial + " …");
+            // 停用过程中的 ObjectDisposedException 属预期竞态，其余情况记一行便于排查
+            if (stopping == 0)
+                AppLog.Write($"字幕采集回调异常（已忽略，不影响播放）：{ex.GetType().Name} {ex.Message}");
         }
     }
 

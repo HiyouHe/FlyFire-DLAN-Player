@@ -53,9 +53,6 @@ public sealed class PlaylistService : IPlaylistService
     {
         try
         {
-            var dir = Path.GetDirectoryName(PlaylistPath);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
             var dtos = items.Where(item => item.IsPlayable).Select(item => new PlaylistItemDto
             {
                 Name = item.Name,
@@ -73,7 +70,7 @@ public sealed class PlaylistService : IPlaylistService
                 Width = item.Width,
                 Height = item.Height
             }).ToList();
-            File.WriteAllText(PlaylistPath, JsonSerializer.Serialize(dtos, new JsonSerializerOptions { WriteIndented = true }));
+            JsonFileStore.WriteAtomic(PlaylistPath, JsonSerializer.Serialize(dtos, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch
         {
