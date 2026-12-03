@@ -55,6 +55,9 @@ public sealed partial class MainViewModel : ObservableObject
     private long lastCastStartSeconds;
     private bool lastCastShared;
 
+    /// <summary>每段投屏切片的最大长度（秒）。整片复制是 4K 投屏写出数 GB、卡住数分钟的根源。</summary>
+    private const int CastSliceWindowSeconds = 600;
+
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
     private string downloadSourceLabel = string.Empty;
@@ -107,6 +110,10 @@ public sealed partial class MainViewModel : ObservableObject
         // 断点续播定时器：只创建一次，避免每次开播重复挂事件
         resumeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         resumeTimer.Tick += (_, _) => ResumeTick();
+
+        // 启动即清一遍上次遗留的切片：以前只在「再投一次屏」时才清，
+        // 用户的 cache\slices 里因此躺过 7.2 GB + 3.6 GB 的残片。
+        _ = Task.Run(() => mediaSliceService.CleanupStaleSlices());
 
         // 外观：主题色恢复；语言在构造函数末尾统一初始化（避免早期刷新访问尚未就绪的字段）
         localizationService.LanguageChanged += () =>
@@ -890,7 +897,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (!IsCasting || castingDevice is null)
             return;
         var prefix = lastCastSlice
-            ? L("CastFromSlice", lastCastStartSeconds, castingDevice.Name)
+            ? L("CastFromSlice", lastCastStartSeconds, castingDevice.Name) + L("CastSliceWindow", CastSliceWindowSeconds / 60)
             : L("CastToDevice", castingDevice.Name);
         CastStatusText = prefix + L("CastNote") + (lastCastShared ? L("LocalFileShared") : string.Empty);
         StatusText = CastStatusText;
@@ -2085,6 +2092,30 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>接收端 AVTransport 控制端点（host + port），用于投屏前探活。</summary>
+    private static (string Host, int Port)? TryDescribeEndpoint(string? controlUrl)
+    {
+        if (!Uri.TryCreate(controlUrl, UriKind.Absolute, out var uri))
+            return null;
+        return (uri.Host, uri.Port);
+    }
+
+    /// <summary>TCP 连通性探测：电视端投屏服务退出后端口会变成「积极拒绝」。</summary>
+    private static async Task<bool> IsTcpReachableAsync(string host, int port, int timeoutMs = 1500)
+    {
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            using var cts = new CancellationTokenSource(timeoutMs);
+            await client.ConnectAsync(host, port, cts.Token);
+            return client.Connected;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async Task CastToDeviceAsync(DlanDevice? device)
     {
         if (device is null || !device.CanCast)
@@ -2103,6 +2134,19 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsCasting)
             await StopCastAndClearAsync(L("CastSwitchCleared"));
 
+        // 投屏前先探接收端 DMR 端口：电视上投屏应用退出/崩溃后端口会变成「积极拒绝」，
+        // 此时 SetAVTransportURI 照样可能返回 200，用户却什么都看不到，只能去电视上重开。
+        var receiverEndpoint = TryDescribeEndpoint(device.AvTransportControlUrl);
+        if (receiverEndpoint is { } endpoint &&
+            !await IsTcpReachableAsync(endpoint.Host, endpoint.Port))
+        {
+            var address = $"{endpoint.Host}:{endpoint.Port}";
+            CastLog.Write($"投屏取消：{device.Name}({device.IpAddress}) 的投屏服务 {address} 不可达");
+            CastStatusText = L("StatusCastDeviceUnreachable", device.Name, address);
+            StatusText = CastStatusText;
+            return;
+        }
+
         StatusText = L("StatusCastingTo", device.Name);
         CastStatusText = StatusText;
         string? sharedUrl = null;
@@ -2117,9 +2161,20 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusText = L("StatusPreparingCast");
                 CastStatusText = StatusText;
 
-                // 预切片：把本地文件从当前进度转封装成临时 TS，渲染器从头播放即等于从当前点开始，
-                // 绕开部分设备对 HTTP 流 Seek 回 200 OK 却仍从头播的假 OK 问题。
-                slicePath = await mediaSliceService.SliceAsync(SelectedMedia.Uri, startSeconds);
+                // 预切片：把本地文件从当前进度转封装成临时 TS（只切一段，默认 10 分钟），
+                // 渲染器从头播放即等于从当前点开始，绕开部分设备对 HTTP 流 Seek 回 200 OK 却仍从头播的假 OK 问题。
+                var sliceMb = 0L;
+                var sliceProgress = new Progress<long>(bytes =>
+                {
+                    var mb = bytes / 1024 / 1024;
+                    if (mb <= sliceMb)
+                        return;
+                    sliceMb = mb;
+                    CastStatusText = L("StatusSliceProgress", mb, CastSliceWindowSeconds / 60);
+                    StatusText = CastStatusText;
+                });
+                slicePath = await mediaSliceService.SliceAsync(
+                    SelectedMedia.Uri, startSeconds, CastSliceWindowSeconds, sliceProgress);
 
                 var shareSource = slicePath ?? SelectedMedia.Uri;
                 sharedUrl = localMediaShare.ShareFile(shareSource, device.IpAddress);
@@ -2143,16 +2198,24 @@ public sealed partial class MainViewModel : ObservableObject
                     Meta = SelectedMedia.Meta,
                     Width = probe.Width,
                     Height = probe.Height,
-                    DurationSeconds = slicePath is not null ? probe.DurationSeconds - startSeconds : probe.DurationSeconds,
+                    // 切片时长兜底：ProbeMedia 对部分文件返回 0，减起点就成了负数（曾推 -54s 给电视）；
+                    // 探不到时长时按本段窗口给值，上限按窗口截断。
+                    DurationSeconds = slicePath is not null
+                        ? (probe.DurationSeconds > startSeconds
+                            ? Math.Min(probe.DurationSeconds - startSeconds, CastSliceWindowSeconds)
+                            : CastSliceWindowSeconds)
+                        : probe.DurationSeconds,
                     SizeBytes = size
                 };
 
                 await castService.CastAsync(device, mediaToCast, castStart);
                 castingSlicePath = slicePath;
+                CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={sharedUrl} 起点={castStart}s 切片={slicePath is not null}");
             }
             else
             {
                 await castService.CastAsync(device, mediaToCast, startSeconds);
+                CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={mediaToCast.Uri} 起点={startSeconds}s 直链");
             }
 
             castingDevice = device;
@@ -2171,7 +2234,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
             var prefix = slicePath is not null
-                ? L("CastFromSlice", startSeconds, device.Name)
+                ? L("CastFromSlice", startSeconds, device.Name) + L("CastSliceWindow", CastSliceWindowSeconds / 60)
                 : L("CastToDevice", device.Name);
             CastStatusText = prefix +
                 L("CastNote") +
@@ -2180,6 +2243,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            // 以前这里只写状态栏，日志里什么都没有，投屏失败只能靠猜
+            CastLog.Write($"投屏失败：设备={device.Name}({device.IpAddress}) 共享={sharedUrl} 切片={slicePath} 异常={ex.GetType().Name}: {ex.Message}");
             if (sharedUrl is not null)
                 localMediaShare.Release(sharedUrl);
             if (slicePath is not null)
