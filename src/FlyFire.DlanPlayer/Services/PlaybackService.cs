@@ -23,6 +23,15 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     private MediaPlayer? mediaPlayer;
     private int volume = 70;
 
+    // —— 期望状态：内核重建（切解码器/显卡/EQ/硬解回退）后必须原样恢复，否则静音、倍速、字幕会丢失 ——
+    private float desiredRate = 1f;
+    private bool desiredMute;
+    private int desiredSpu = -1;
+    private long desiredSpuDelay;
+    private string? desiredAudioDevice;
+    private readonly List<string> externalSubtitles = [];
+    private int stateGeneration;
+
     public bool IsInitialized => mediaPlayer is not null;
     public MediaPlayer? MediaPlayer => mediaPlayer;
 
@@ -106,6 +115,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     private void RebuildCore()
     {
         DisarmWatchdog();
+        DisarmRestore();
         try
         {
             // 先停，再拆内核：libVLC 的 Dispose 会等解码线程退出，边播边拆容易卡住
@@ -144,10 +154,12 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         };
 
         // libVLC 的 Time/Length 单位是毫秒，界面统一按秒显示与拖动，必须在这里换算。
-        mediaPlayer.TimeChanged += (_, e) =>
-            TimeChanged?.Invoke(ToSeconds(e.Time), ToSeconds(mediaPlayer.Length));
-        mediaPlayer.LengthChanged += (_, e) =>
-            TimeChanged?.Invoke(ToSeconds(mediaPlayer.Time), ToSeconds(e.Length));
+        // 回调用局部快照：重建内核时 mediaPlayer 字段会被置空，直接读字段会抛 NRE。
+        var player = mediaPlayer;
+        player.TimeChanged += (_, e) =>
+            TimeChanged?.Invoke(ToSeconds(e.Time), ToSeconds(player.Length));
+        player.LengthChanged += (_, e) =>
+            TimeChanged?.Invoke(ToSeconds(player.Time), ToSeconds(e.Length));
         mediaPlayer.Playing += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
@@ -160,6 +172,29 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         mediaPlayer.EncounteredError += (_, _) => RequestFallback("encountered-error");
 
         ApplyEqualizer();
+        RestorePlayerState();
+    }
+
+    /// <summary>
+    /// 把期望状态灌回新建的 MediaPlayer：重建内核只保留音量，静音/倍速/字幕延迟等会丢失。
+    /// 字幕轨 id 依赖媒体加载后的 SpuDescription，放到 StartMedia 里恢复。
+    /// </summary>
+    private void RestorePlayerState()
+    {
+        if (mediaPlayer is null)
+            return;
+        try
+        {
+            mediaPlayer.Mute = desiredMute;
+            if (desiredRate > 0 && Math.Abs(mediaPlayer.Rate - desiredRate) > 0.001f)
+                mediaPlayer.SetRate(desiredRate);
+            if (desiredSpuDelay != 0)
+                mediaPlayer.SetSpuDelay(desiredSpuDelay);
+        }
+        catch
+        {
+            // 新内核尚未就绪时个别属性设置失败可忽略，StartMedia 会再补一次
+        }
     }
 
     private string[] BuildArgs()
@@ -259,7 +294,14 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         lastUri = path;
         lastSlave = slavePath ?? string.Empty;
         if (resetFallback)
+        {
+            // 真正换片：清掉上一部的外挂字幕与字幕轨选择，避免串到新片
             fallbackAttempts = 0;
+            externalSubtitles.Clear();
+            desiredSpu = -1;
+            desiredSpuDelay = 0;
+        }
+        // stateGeneration 用于丢弃重建/换片前派发的在途看门狗回调
 
         // 不再在 UI 线程同步 Stop + Dispose：libVLC 的 Stop()/Dispose() 会等待解码线程退出，
         // 网络流/大文件切换时可能长时间阻塞 UI；MediaPlayer.Media setter 自身会释放旧 Media，
@@ -270,6 +312,23 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             media.AddOption($":input-slave={slavePath}");
         mediaPlayer.Media = media;
         mediaPlayer.Play();
+        // 重建内核后重新挂载外挂字幕并恢复期望状态（AddSlave 随旧内核一起丢失）
+        if (externalSubtitles.Count > 0)
+        {
+            foreach (var sub in externalSubtitles)
+            {
+                try { mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(sub).AbsoluteUri, false); }
+                catch { /* 单个字幕挂载失败不影响播放 */ }
+            }
+        }
+        if (desiredSpu >= 0)
+        {
+            try { mediaPlayer.SetSpu(desiredSpu); } catch { /* 轨道尚未就绪 */ }
+        }
+        if (!string.IsNullOrEmpty(desiredAudioDevice))
+        {
+            try { mediaPlayer.SetOutputDevice(desiredAudioDevice, null!); } catch { /* 输出设备失效 */ }
+        }
         ArmWatchdog();
         StateChanged?.Invoke();
     }
@@ -281,16 +340,20 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     private void ArmWatchdog()
     {
         DisarmWatchdog();
+        // 代次标记：换片/重建会让旧 timer 的在途回调失效，避免误判新媒体的硬解状态
+        var generation = ++stateGeneration;
+        var observedPlayer = mediaPlayer;
         videoWatchdog = new System.Threading.Timer(_ =>
         {
             try
             {
-                var player = mediaPlayer;
-                if (player is null)
+                if (generation != stateGeneration || observedPlayer is null)
+                    return;
+                if (!ReferenceEquals(observedPlayer, mediaPlayer))
                     return;
 
-                var videoFailed = player.VideoTrackCount > 0 && player.VideoTrack < 0;
-                var errored = player.State == VLCState.Error;
+                var videoFailed = observedPlayer.VideoTrackCount > 0 && observedPlayer.VideoTrack < 0;
+                var errored = observedPlayer.State == VLCState.Error;
                 if (videoFailed || errored)
                     RequestFallback(videoFailed ? "no-video-track" : "state-error");
             }
@@ -303,6 +366,8 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     private void DisarmWatchdog()
     {
+        // 先递增代次让在途回调失效，再释放 timer
+        stateGeneration++;
         videoWatchdog?.Dispose();
         videoWatchdog = null;
     }
@@ -356,20 +421,34 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         }
     }
 
+    /// <summary>撤销尚未触发的位置回跳，避免停止/换片后滑块被拉回旧位置。</summary>
+    private void DisarmRestore()
+    {
+        restoreTimer?.Dispose();
+        restoreTimer = null;
+    }
+
     /// <summary>重建后跳回原位置：VLC 起播需要一点时间，900ms 后再 Seek。</summary>
     private void ScheduleSeek(long seconds)
     {
         if (seconds <= 2)
             return;
 
-        restoreTimer?.Dispose();
+        DisarmRestore();
+        // 代次比对：期间若发生停止/换片/再次重建，旧 timer 回调直接作废
+        var generation = stateGeneration;
         restoreTimer = new System.Threading.Timer(_ =>
         {
+            if (generation != stateGeneration)
+                return;
             try
             {
-                if (mediaPlayer is not null)
-                    mediaPlayer.Time = seconds * 1000;
-                TimeChanged?.Invoke(seconds, ToSeconds(mediaPlayer?.Length ?? 0));
+                var player = mediaPlayer;
+                if (player is not null)
+                {
+                    player.Time = seconds * 1000;
+                    TimeChanged?.Invoke(seconds, ToSeconds(player.Length));
+                }
             }
             catch
             {
@@ -396,6 +475,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         if (mediaPlayer is null)
             return;
         DisarmWatchdog();
+        DisarmRestore();
         mediaPlayer.Stop();
         ReleaseMedia();
         TimeChanged?.Invoke(0, 0);
@@ -451,9 +531,10 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     /// <summary>静音状态：投屏时本地保持播放但静音，用户可手动恢复。</summary>
     public bool IsMuted
     {
-        get => mediaPlayer?.Mute ?? false;
+        get => mediaPlayer?.Mute ?? desiredMute;
         set
         {
+            desiredMute = value;
             if (mediaPlayer is not null)
                 mediaPlayer.Mute = value;
         }
@@ -508,6 +589,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public void SetAudioDevice(string? deviceId)
     {
+        desiredAudioDevice = deviceId;
         if (mediaPlayer is null)
             return;
 
@@ -517,10 +599,13 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public float Rate
     {
-        get => mediaPlayer?.Rate ?? 1f;
+        get => mediaPlayer?.Rate ?? desiredRate;
         set
         {
-            if (mediaPlayer is not null && value > 0)
+            if (value <= 0)
+                return;
+            desiredRate = value;
+            if (mediaPlayer is not null)
                 mediaPlayer.SetRate(value);
         }
     }
@@ -533,7 +618,10 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
         try
         {
-            return mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(path).AbsoluteUri, true);
+            var ok = mediaPlayer.AddSlave(MediaSlaveType.Subtitle, new Uri(path).AbsoluteUri, true);
+            if (ok && !externalSubtitles.Contains(path, StringComparer.OrdinalIgnoreCase))
+                externalSubtitles.Add(path);
+            return ok;
         }
         catch
         {
@@ -562,19 +650,21 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
 
     public void SetSubtitleTrack(int id)
     {
+        desiredSpu = id;
         if (mediaPlayer is not null)
             mediaPlayer.SetSpu(id);
     }
 
     /// <summary>当前选中字幕轨（-1 = 关闭）。</summary>
-    public int SubtitleTrack => mediaPlayer?.Spu ?? -1;
+    public int SubtitleTrack => mediaPlayer?.Spu ?? desiredSpu;
 
     /// <summary>字幕延迟（毫秒，正数表示字幕晚出现）。</summary>
     public long SubtitleDelayMs
     {
-        get => mediaPlayer?.SpuDelay ?? 0;
+        get => mediaPlayer?.SpuDelay ?? desiredSpuDelay;
         set
         {
+            desiredSpuDelay = value;
             if (mediaPlayer is not null)
                 mediaPlayer.SetSpuDelay(value);
         }
@@ -583,9 +673,12 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
     public void Dispose()
     {
         DisarmWatchdog();
-        restoreTimer?.Dispose();
+        DisarmRestore();
         currentEqualizer?.Dispose();
+        currentEqualizer = null;
         mediaPlayer?.Dispose();
+        mediaPlayer = null;
         libVlc?.Dispose();
+        libVlc = null;
     }
 }

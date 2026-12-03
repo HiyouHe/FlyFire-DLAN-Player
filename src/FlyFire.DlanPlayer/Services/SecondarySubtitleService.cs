@@ -49,15 +49,16 @@ public sealed class SecondarySubtitleService : ISecondarySubtitleService
         if (cues.Count == 0)
             return null;
 
-        // 二分找到最后一条开始时间 <= 当前进度的字幕，再判断是否落在其结束时间里
+        // 二分找到最后一条开始时间 <= 当前进度的字幕，再往前找仍覆盖当前点的那条。
+        // 不能因为某条 cue.End 过早就 break：字幕按 Start 排序，更早的字幕可能持续更久（重叠/特效字幕）。
         var index = FindLastStarted(seconds);
         for (var i = index; i >= 0; i--)
         {
             var cue = cues[i];
             if (seconds >= cue.Start && seconds <= cue.End)
                 return cue.Text;
-            // 往前最多退两条：允许 1 秒左右的抖动，再往前没有意义
-            if (index - i > 2 || cue.End < seconds - 1)
+            // 往前最多退三条，覆盖重叠字幕与尾部抖动即可
+            if (index - i > 3)
                 break;
         }
         return null;
@@ -198,17 +199,22 @@ public sealed class SecondarySubtitleService : ISecondarySubtitleService
         return result;
     }
 
-    /// <summary>把 "00:01:23,456" / "0:01:23.45" 解析成秒。</summary>
+    /// <summary>把 "00:01:23,456" / "0:01:23.45" / VTT 的 "00:12.500" 解析成秒。</summary>
     private static double ParseClock(string value)
     {
         var normalized = value.Replace(',', '.');
         var pieces = normalized.Split(':');
-        if (pieces.Length != 3)
+        // SRT/ASS 为 3 段（时:分:秒），WebVTT 允许 2 段（分:秒）
+        if (pieces.Length is < 2 or > 3)
             return -1;
 
-        if (!double.TryParse(pieces[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours) ||
-            !double.TryParse(pieces[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) ||
-            !double.TryParse(pieces[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        if (!double.TryParse(pieces[^2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) ||
+            !double.TryParse(pieces[^1], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+            return -1;
+
+        double hours = 0;
+        if (pieces.Length == 3 &&
+            !double.TryParse(pieces[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out hours))
             return -1;
 
         return hours * 3600 + minutes * 60 + seconds;

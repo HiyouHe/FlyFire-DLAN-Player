@@ -247,6 +247,16 @@ public sealed partial class MainViewModel : ObservableObject
             SaveHistoryPosition();
             if (IsHistoryPanelOpen)
                 RefreshHistoryItems();
+            // 取消尚未触发的续播跳转，否则停止后定时器仍会把进度条拉回断点并谎报"已续播"
+            resumeTimer?.Stop();
+            pendingResumeSeconds = 0;
+            // 第二条字幕随本机停止一起卸掉，避免残留到下一部
+            if (secondarySubtitle.IsLoaded)
+            {
+                secondarySubtitle.Unload();
+                SecondarySubtitleText = string.Empty;
+                OnPropertyChanged(nameof(HasSecondarySubtitle));
+            }
             playbackService.Stop();
             if (IsSubtitleOn)
             {
@@ -794,17 +804,60 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(EqPresetNames));
         OnPropertyChanged(nameof(SubtitleDelayText));
         OnPropertyChanged(nameof(SecondarySubtitleInfo));
-        OnPropertyChanged(nameof(TitleContext));
-        OnPropertyChanged(nameof(StatusText));
-        OnPropertyChanged(nameof(CastStatusText));
+        // 这些是存储字段，只发通知不会重算；必须按当前状态重新生成文案
+        RefreshTitleContext();
+        RefreshStatusTexts();
         // CastButtonText 是只读计算属性，语言切换不会自动发通知，必须显式刷新
         OnPropertyChanged(nameof(CastButtonText));
-        RefreshCastStatusText();
         foreach (var device in Devices)
             device.RefreshLocalization();
         if (!IsSubtitleOn) SubtitleStatus = L("SubtitleOffShort");
         RefreshDecodeInfo();
         UpdateDeviceStatusText();
+    }
+
+    /// <summary>用当前场景重算窗口标题后缀（与 SetScene 保持一致）。</summary>
+    private void RefreshTitleContext()
+    {
+        TitleContext = Scene switch
+        {
+            AppScene.Download => L("FirstUse"),
+            AppScene.Welcome => L("WelcomeUse"),
+            AppScene.Fullscreen => string.IsNullOrWhiteSpace(PlayingName) ? L("FullscreenScene") : $"· {PlayingName}",
+            AppScene.Browse => string.IsNullOrWhiteSpace(SharePathText) ? L("ShareScene") : $"· {SharePathText}",
+            _ => string.IsNullOrWhiteSpace(PlayingName) ? L("PlayingScene") : $"· {PlayingName}"
+        };
+    }
+
+    /// <summary>切语言时按当前播放/投屏/浏览状态重算状态栏文案，避免残留旧语言。</summary>
+    private void RefreshStatusTexts()
+    {
+        // 投屏中：CastStatusText 与 StatusText 都按记录的状态重算
+        if (IsCasting && castingDevice is not null)
+        {
+            RefreshCastStatusText();
+            return;
+        }
+        if (IsPlaybackUnavailable)
+        {
+            StatusText = L("StatusNoPlayableUrl");
+        }
+        else if (IsPlaying && !string.IsNullOrWhiteSpace(PlayingName))
+        {
+            StatusText = L("StatusPlaying", PlayingName);
+        }
+        else if (Scene == AppScene.Browse && IsShareEmpty)
+        {
+            EmptyHintText = L("EmptyShareHint");
+            StatusText = EmptyHintText;
+        }
+        else
+        {
+            StatusText = L("StatusStopped");
+        }
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(EmptyHintText));
+        OnPropertyChanged(nameof(CastStatusText));
     }
 
     /// <summary>投屏中切语言时，用记录的设备/起点/分享状态重算投屏状态栏（字段只存字符串，不会自动重算）。</summary>
@@ -1065,7 +1118,13 @@ public sealed partial class MainViewModel : ObservableObject
         PlayingMeta = $"{item.Source} · {item.Meta}";
         IsPlaybackUnavailable = false;
         SubtitleText = string.Empty;
-        SecondarySubtitleText = string.Empty;
+        // 换片时必须卸掉上一部的第二条字幕，否则 SyncSecondarySubtitle 会按新片时间叠加旧字幕
+        if (secondarySubtitle.IsLoaded)
+        {
+            secondarySubtitle.Unload();
+            SecondarySubtitleText = string.Empty;
+            OnPropertyChanged(nameof(HasSecondarySubtitle));
+        }
         // 换片不影响投屏：接收端继续播放当前投屏内容，直到用户点「停止投屏」或下一次投屏
         playbackService.Play(item);
         playbackService.Rate = PlaybackRate;
@@ -1449,6 +1508,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         resumeTimer?.Stop();
         pendingResumeSeconds = 0;
+        // 换片后重置节流标记，否则新片开头若接近上一部最后位置会漏记断点
+        lastHistoryRecordSeconds = -1;
         if (!settingsService.ResumePlayback || !item.IsPlayable)
             return;
 
@@ -2096,6 +2157,7 @@ public sealed partial class MainViewModel : ObservableObject
     private void StartCastDiagnostic()
     {
         castDiagCts?.Cancel();
+        castDiagCts?.Dispose();
         castDiagCts = new CancellationTokenSource();
         _ = Task.Run(() => CastDiagnosticLoopAsync(castDiagCts.Token));
     }
@@ -2150,6 +2212,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         CastLog.Write($"投屏结束：{message ?? "用户停止"}");
         castDiagCts?.Cancel();
+        castDiagCts?.Dispose();
         castDiagCts = null;
         var device = castingDevice;
         castingDevice = null;

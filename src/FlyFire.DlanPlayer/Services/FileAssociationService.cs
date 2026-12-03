@@ -41,8 +41,16 @@ public sealed class FileAssociationService : IFileAssociationService
     {
         get
         {
-            using var key = Registry.CurrentUser.OpenSubKey(ProgIdKey + @"\shell\open\command");
-            return string.Equals(key?.GetValue(null) as string, OpenCommand, StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(ProgIdKey + @"\shell\open\command");
+                return string.Equals(key?.GetValue(null) as string, OpenCommand, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"读取文件关联状态失败：{ex.Message}");
+                return false;
+            }
         }
     }
 
@@ -50,35 +58,50 @@ public sealed class FileAssociationService : IFileAssociationService
     {
         get
         {
-            foreach (var ext in MediaExtensions)
+            try
             {
-                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext);
-                if (!string.Equals(key?.GetValue(null) as string, ProgId, StringComparison.OrdinalIgnoreCase))
-                    return false;
+                foreach (var ext in MediaExtensions)
+                {
+                    using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext);
+                    if (!string.Equals(key?.GetValue(null) as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                        return false;
+                }
+                return true;
             }
-            return true;
+            catch (Exception ex)
+            {
+                AppLog.Write($"读取默认播放器状态失败：{ex.Message}");
+                return false;
+            }
         }
     }
 
     public void Register()
     {
-        // 命令没变就不重写 ProgId，只补可能新加的扩展名（升级后新增格式也能立刻生效）
-        if (!IsRegistered)
+        try
         {
-            using var prog = Registry.CurrentUser.CreateSubKey(ProgIdKey);
-            prog.SetValue(null, "FlyFire DLAN 媒体文件");
-            using (var icon = prog.CreateSubKey("DefaultIcon"))
-                icon.SetValue(null, $"\"{ExecutablePath}\",0");
-            using (var command = prog.CreateSubKey(@"shell\open\command"))
-                command.SetValue(null, OpenCommand);
-        }
+            // 命令没变就不重写 ProgId，只补可能新加的扩展名（升级后新增格式也能立刻生效）
+            if (!IsRegistered)
+            {
+                using var prog = Registry.CurrentUser.CreateSubKey(ProgIdKey);
+                prog.SetValue(null, "FlyFire DLAN 媒体文件");
+                using (var icon = prog.CreateSubKey("DefaultIcon"))
+                    icon.SetValue(null, $"\"{ExecutablePath}\",0");
+                using (var command = prog.CreateSubKey(@"shell\open\command"))
+                    command.SetValue(null, OpenCommand);
+            }
 
-        foreach (var ext in MediaExtensions)
+            foreach (var ext in MediaExtensions)
+            {
+                using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
+                // OpenWithProgids 只认值名，值本身留空即可；这里用 REG_SZ 而不是 REG_NONE，
+                // .NET 的 RegistryValueKind.None 只接受 byte[]，传字符串会抛类型不匹配。
+                key.SetValue(ProgId, string.Empty);
+            }
+        }
+        catch (Exception ex)
         {
-            using var key = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{ext}\OpenWithProgids");
-            // OpenWithProgids 只认值名，值本身留空即可；这里用 REG_SZ 而不是 REG_NONE，
-            // .NET 的 RegistryValueKind.None 只接受 byte[]，传字符串会抛类型不匹配。
-            key.SetValue(ProgId, string.Empty);
+            AppLog.Write($"注册文件关联失败：{ex.Message}");
         }
     }
 
@@ -92,33 +115,47 @@ public sealed class FileAssociationService : IFileAssociationService
             return;
         }
 
-        foreach (var ext in MediaExtensions)
+        try
         {
-            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext);
-            var current = key.GetValue(null) as string;
-            if (string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
-                continue;
+            foreach (var ext in MediaExtensions)
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext);
+                var current = key.GetValue(null) as string;
+                if (string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
+                    continue;
 
-            // 记下原默认程序，取消默认时原样还回去（用户不必再去系统设置里重选）
-            Backup(ext, current);
-            key.SetValue(null, ProgId);
+                // 记下原默认程序，取消默认时原样还回去（用户不必再去系统设置里重选）
+                Backup(ext, current);
+                key.SetValue(null, ProgId);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"设为默认播放器失败：{ex.Message}");
         }
     }
 
     /// <summary>把被接管的扩展名默认程序还回接管前的状态。</summary>
     private static void Restore()
     {
-        foreach (var ext in MediaExtensions)
+        try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext, writable: true);
-            if (key is null || !string.Equals(key.GetValue(null) as string, ProgId, StringComparison.OrdinalIgnoreCase))
-                continue; // 不是我们占的，不动
+            foreach (var ext in MediaExtensions)
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext, writable: true);
+                if (key is null || !string.Equals(key.GetValue(null) as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                    continue; // 不是我们占的，不动
 
-            var original = ReadBackup(ext);
-            if (string.IsNullOrEmpty(original))
-                key.DeleteValue(string.Empty, throwOnMissingValue: false);
-            else
-                key.SetValue(null, original);
+                var original = ReadBackup(ext);
+                if (string.IsNullOrEmpty(original))
+                    key.DeleteValue(string.Empty, throwOnMissingValue: false);
+                else
+                    key.SetValue(null, original);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"还原默认播放器失败：{ex.Message}");
         }
 
         try
@@ -133,13 +170,30 @@ public sealed class FileAssociationService : IFileAssociationService
 
     private static void Backup(string ext, string? original)
     {
-        using var key = Registry.CurrentUser.CreateSubKey(ProgIdKey + @"\Backup");
-        key.SetValue(ext, original ?? string.Empty);
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(ProgIdKey + @"\Backup");
+            // 已有备份就不覆盖：保留「最初接管前」的程序，而不是上一次接管时的中间状态
+            if (key.GetValue(ext) is not null)
+                return;
+            key.SetValue(ext, original ?? string.Empty);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"备份默认程序失败：{ex.Message}");
+        }
     }
 
     private static string? ReadBackup(string ext)
     {
-        using var key = Registry.CurrentUser.OpenSubKey(ProgIdKey + @"\Backup");
-        return key?.GetValue(ext) as string;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(ProgIdKey + @"\Backup");
+            return key?.GetValue(ext) as string;
+        }
+        catch
+        {
+            return null;
+        }
     }
 }

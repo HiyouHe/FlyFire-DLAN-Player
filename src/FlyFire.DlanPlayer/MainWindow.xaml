@@ -692,7 +692,8 @@
                     <Button Style="{StaticResource ChipButton}" Content="{DynamicResource SubtitleMenu}" Margin="8,0,0,0"
                             Click="SubtitleButton_Click" ToolTip="{DynamicResource SubtitleMenu}">
                         <Button.ContextMenu>
-                            <ContextMenu x:Name="SubtitleMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"/>
+                            <ContextMenu x:Name="SubtitleMenu" Placement="Top" Background="#222222" BorderBrush="#3C3C3C"
+                                         ItemContainerStyle="{StaticResource DarkSubmenuItem}"/>
                         </Button.ContextMenu>
                     </Button>
                     <Button Style="{StaticResource CastButton}" Content="{Binding CastButtonText}" Margin="8,0,0,0"

@@ -180,6 +180,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        // 本地化服务是 DI 单例，窗口关闭后必须退订，避免持有已关闭窗口引用
+        localizationService.LanguageChanged -= RefreshWelcomePage;
         if (mouseHookHandle != IntPtr.Zero)
         {
             UnhookWindowsHookEx(mouseHookHandle);
@@ -504,11 +506,14 @@ public partial class MainWindow : Window
         var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));
         var dim = new SolidColorBrush(Color.FromRgb(154, 154, 154));
 
+        // 禁用占位行代替 Separator：全局 MenuItem 样式套到 Separator 上会触发类型不匹配崩溃
+        static MenuItem Divider() => new() { IsEnabled = false, Height = 1, Margin = new Thickness(6, 3, 6, 3) };
+
         var loadItem = new MenuItem { Header = viewModel.L("LoadSubtitle"), Foreground = normal };
         loadItem.Click += (_, _) => viewModel.LoadSubtitleFileCommand.Execute(null);
         SubtitleMenu.Items.Add(loadItem);
 
-        SubtitleMenu.Items.Add(new Separator());
+        SubtitleMenu.Items.Add(Divider());
 
         // 字幕轨：Id<0 为关闭，其余为内嵌轨或运行中加载的外挂轨
         var current = viewModel.PlaybackService.SubtitleTrack;
@@ -536,14 +541,15 @@ public partial class MainWindow : Window
         var later = new MenuItem { Header = viewModel.L("SubtitleDelayLater"), Foreground = normal };
         later.Click += (_, _) => viewModel.ShiftSubtitleDelayCommand.Execute(500);
         var reset = new MenuItem { Header = viewModel.L("SubtitleDelayReset"), Foreground = normal };
-        reset.Click += (_, _) => viewModel.PlaybackService.SubtitleDelayMs = 0;
+        // 走 VM 命令而非直接改服务，确保 SubtitleDelayText / StatusText 同步刷新
+        reset.Click += (_, _) => viewModel.ShiftSubtitleDelayCommand.Execute(-viewModel.PlaybackService.SubtitleDelayMs);
         delayRoot.Items.Add(earlier);
         delayRoot.Items.Add(later);
-        delayRoot.Items.Add(new Separator());
+        delayRoot.Items.Add(Divider());
         delayRoot.Items.Add(reset);
         SubtitleMenu.Items.Add(delayRoot);
 
-        SubtitleMenu.Items.Add(new Separator());
+        SubtitleMenu.Items.Add(Divider());
 
         // 第二条字幕：独立叠加层，可与主字幕同时显示（双语对照）
         var dualRoot = new MenuItem { Header = viewModel.L("SecondarySubtitleLabel"), Foreground = normal };

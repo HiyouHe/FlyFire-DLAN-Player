@@ -161,9 +161,11 @@ public sealed class PlaybackHistoryService : IPlaybackHistoryService
             dirty = false;
             lastSaveUtc = DateTime.UtcNow;
         }
-        catch
+        catch (Exception ex)
         {
-            // 历史写盘失败不影响播放，下次再试
+            // 写盘失败也要更新时间戳：否则 dirty 一直为真，每次 Record 都同步重试会卡住 UI
+            lastSaveUtc = DateTime.UtcNow;
+            AppLog.Write($"播放历史写盘失败（下次节流后再试）：{ex.Message}");
         }
     }
 

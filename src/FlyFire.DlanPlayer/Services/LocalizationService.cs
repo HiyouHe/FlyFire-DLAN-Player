@@ -567,7 +567,11 @@ public sealed class LocalizationService : ILocalizationService
 
     public bool IsRightToLeft => Language == "ar";
 
-    public IReadOnlyList<string> SupportedLanguages => LanguageCodes;
+    // 下拉列表第一项固定为 auto（跟随系统），后面才是 9 种具体语言。
+    // 注意不能把 auto 塞进 LanguageCodes：它是文案数组的索引依据，混入会让索引错位。
+    private static readonly string[] LanguageOptions = ["auto", .. LanguageCodes];
+
+    public IReadOnlyList<string> SupportedLanguages => LanguageOptions;
 
     public string GetDisplayName(string code)
     {

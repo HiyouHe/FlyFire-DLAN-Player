@@ -13,19 +13,21 @@ public partial class SettingsWindow : Window
     public SettingsWindow(MainViewModel viewModel)
     {
         InitializeComponent();
-        DataContext = viewModel;
 
         var logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Logo.png");
         if (File.Exists(logoPath))
             TitleLogo.Source = new BitmapImage(new Uri(logoPath));
 
-        // 动态填充显卡适配器：第一项固定为"自动"，其余来自 DXGI 枚举
+        // 先动态填充显卡适配器，再设 DataContext：
+        // 否则 SelectedIndex 绑定在 Items 只有 1 项时写入源值（如 2）会越界失败，且不会重新求值。
+        // 保留 XAML 里的"自动（由系统选择）"项（索引 0）
         if (GpuCombo is not null && viewModel is not null)
         {
-            // 保留 XAML 里的"自动（由系统选择）"项（索引 0）
             foreach (var gpu in viewModel.GpuAdapters)
                 GpuCombo.Items.Add(new ComboBoxItem { Content = gpu.Name });
         }
+
+        DataContext = viewModel;
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

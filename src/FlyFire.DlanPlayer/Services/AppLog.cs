@@ -20,7 +20,19 @@ public static class AppLog
             Directory.CreateDirectory(dir);
             var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}";
             lock (Gate)
-                File.AppendAllText(Path.Combine(dir, "app.log"), line);
+            {
+                var path = Path.Combine(dir, "app.log");
+                // 超过 1 MB 时截断为后半段，避免长期运行日志无限增长
+                const long maxBytes = 1024 * 1024;
+                if (File.Exists(path) && new FileInfo(path).Length > maxBytes)
+                {
+                    var text = File.ReadAllText(path);
+                    var keepFrom = text.Length / 2;
+                    var newline = text.IndexOf(Environment.NewLine, keepFrom, StringComparison.Ordinal);
+                    File.WriteAllText(path, newline >= 0 ? text[(newline + Environment.NewLine.Length)..] : text[keepFrom..]);
+                }
+                File.AppendAllText(path, line);
+            }
         }
         catch
         {
