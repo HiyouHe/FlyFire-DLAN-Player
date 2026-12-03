@@ -134,6 +134,12 @@ public sealed class SettingsService : ISettingsService
         set => data.RightPanelWidth = value;
     }
 
+    public bool TaskbarPinAttempted
+    {
+        get => data.TaskbarPinAttempted;
+        set => data.TaskbarPinAttempted = value;
+    }
+
     public void Save()
     {
         try
@@ -203,5 +209,6 @@ public sealed class SettingsService : ISettingsService
         public string? AudioDeviceId { get; set; } = null;
         public int LeftPanelWidth { get; set; } = 240;
         public int RightPanelWidth { get; set; } = 240;
+        public bool TaskbarPinAttempted { get; set; } = false;
     }
 }

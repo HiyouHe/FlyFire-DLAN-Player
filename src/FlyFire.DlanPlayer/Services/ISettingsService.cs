@@ -60,5 +60,8 @@ public interface ISettingsService
     /// <summary>右栏（播放列表/继续观看）宽度，像素；用户拖动分隔条后记住。</summary>
     int RightPanelWidth { get; set; }
 
+    /// <summary>是否已经尝试过把图标固定到任务栏（只试一次，避免每次启动都试）。</summary>
+    bool TaskbarPinAttempted { get; set; }
+
     void Save();
 }

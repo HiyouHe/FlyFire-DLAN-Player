@@ -120,6 +120,10 @@ zh.ReadyVlcCached=本机已有缓存
 en.ReadyVlcCached=cached on this PC
 zh.ReadyVlcDownload=首次启动时自动下载（约 245 MB，需联网）
 en.ReadyVlcDownload=downloaded on first launch (about 245 MB, needs internet)
+zh.TaskbarHint=安装完成后会自动启动一次，任务栏上就能看到图标；想让它常驻，右键任务栏上的图标选「固定到任务栏」。
+en.TaskbarHint=The app starts once after setup, so its icon appears on the taskbar. To keep it there, right-click the icon and choose "Pin to taskbar".
+zh.TaskbarLocked=Windows 10/11 禁止安装程序自动把图标钉到任务栏（系统限制），只能由你自己右键固定一次。
+en.TaskbarLocked=Windows 10/11 does not let a setup program pin its icon to the taskbar; pinning has to be done once by you via right-click.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -552,6 +556,10 @@ begin
     Result := Result + '  ' + ExpandConstant('{cm:ReadyVlc}') + ExpandConstant('{cm:ReadyVlcCached}')
   else
     Result := Result + '  ' + ExpandConstant('{cm:ReadyVlc}') + ExpandConstant('{cm:ReadyVlcDownload}');
+
+  // 任务栏图标：Win10/11 不允许安装程序自动 pin（系统直接砍掉了 taskbarpin 动词），
+  // 只能在完成页把话说清楚，剩下的交给用户右键一次。
+  Result := Result + NewLine + NewLine + ExpandConstant('{cm:TaskbarHint}');
 end;
 
 { ---------- 卸载：询问是否删除本地数据 ---------- }

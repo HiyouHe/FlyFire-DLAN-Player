@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.60** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.61** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,13 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.61 — the icon tries to land on the taskbar on first launch
+
+- On first launch the app makes one attempt to pin itself to the taskbar. Windows 10 1703 and earlier still expose the `taskbarpin` shell verb, so the pin really happens there.
+- From Windows 10 1709 onward (Windows 11 included) Microsoft removed that verb, so the call neither errors nor works. On such systems the status bar shows one hint a few seconds after startup: right-click the taskbar icon and choose "Pin to taskbar".
+- One attempt, one hint: the flag `TaskbarPinAttempted` in settings records it, so later launches stay quiet.
+- The installer's Ready page carries the same note in Chinese and English, so you know what to expect before installing.
 
 ### 0.0.60 — side panels resize independently, divider takes no space
 

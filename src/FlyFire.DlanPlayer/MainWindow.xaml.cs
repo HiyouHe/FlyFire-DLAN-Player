@@ -948,9 +948,57 @@ public partial class MainWindow : Window
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         ApplySavedPanelWidths();
+        TryPinToTaskbarOnce();
         WelcomeBrowser.Navigated += WelcomeBrowser_Navigated;
         RefreshWelcomePage();
         viewModel?.InitializeCommand.Execute(null);
+    }
+
+    /// <summary>
+    /// 首次运行时试一次把图标固定到任务栏。
+    /// Win10 1703 及更早的 shell 还认 taskbarpin 动词，能真固定；1709 之后系统把这个动词删了，
+    /// 调用不报错也不生效，只能事后查固定目录，查不到就在状态栏提示用户右键固定一次。
+    /// </summary>
+    private void TryPinToTaskbarOnce()
+    {
+        if (viewModel is null || viewModel.Settings.TaskbarPinAttempted)
+            return;
+
+        viewModel.Settings.TaskbarPinAttempted = true;
+        viewModel.Settings.Save();
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe) || TaskbarPinService.IsPinned(exe))
+            return;
+
+        TaskbarPinService.RequestPin(exe);
+
+        // 旧系统上是同步生效的，给 shell 一点时间；新系统上这 1.2 秒查不到就按「不支持」处理
+        var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1200) };
+        delay.Tick += (_, _) =>
+        {
+            delay.Stop();
+            if (viewModel is null)
+                return;
+
+            if (TaskbarPinService.IsPinned(exe))
+            {
+                AppLog.Write("任务栏图标：已自动固定");
+                return;
+            }
+
+            AppLog.Write("任务栏图标：本机系统不支持自动固定，已提示用户右键固定");
+            // 启动这几秒状态栏还在刷发现设备/加载目录，延后再写，免得提示被立刻覆盖
+            var hint = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            hint.Tick += (_, _) =>
+            {
+                hint.Stop();
+                if (viewModel is not null)
+                    viewModel.StatusText = viewModel.L("StatusTaskbarPinHint");
+            };
+            hint.Start();
+        };
+        delay.Start();
     }
 
     /// <summary>按上次记住的宽度还原左右栏；没有记录时保持 XAML 里的 240。</summary>
