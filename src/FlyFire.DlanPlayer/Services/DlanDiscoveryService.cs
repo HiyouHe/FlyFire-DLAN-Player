@@ -45,7 +45,9 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
     public async Task<IReadOnlyList<DlanDevice>> DiscoverAsync(
         TimeSpan searchWindow, CancellationToken cancellationToken = default)
     {
-        var found = new Dictionary<string, DlanDevice>(StringComparer.OrdinalIgnoreCase);
+        var found = new System.Collections.Concurrent.ConcurrentDictionary<string, DlanDevice>(
+            StringComparer.OrdinalIgnoreCase);
+        var pendingDescriptions = new List<Task>();
         var multicastEndPoint = new IPEndPoint(IPAddress.Parse(MulticastAddress), MulticastPort);
 
         using var udp = new UdpClient(AddressFamily.InterNetwork);
@@ -152,10 +154,41 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
             if (string.IsNullOrWhiteSpace(key) || found.ContainsKey(key))
                 continue;
 
-            var device = await TryCreateDeviceAsync(
-                http, location, usn, result.RemoteEndPoint.Address.ToString(), cancellationToken);
-            if (device is not null)
-                found[key] = device;
+            // 描述文件下载（最多 4 秒超时）不能挡在收包循环里：设备一多，
+            // 串行下载会把后续 SSDP 响应全部错过，表现为"刷新后设备反而变少"。
+            // 这里先占位去重，再并发拉描述文件，最后统一等待。
+            found[key] = BuildPlaceholderDevice(location, usn, result.RemoteEndPoint.Address.ToString());
+            var capturedKey = key;
+            var capturedLocation = location;
+            var capturedUsn = usn;
+            var capturedHost = result.RemoteEndPoint.Address.ToString();
+            pendingDescriptions.Add(Task.Run(async () =>
+            {
+                try
+                {
+                    var device = await TryCreateDeviceAsync(
+                        http, capturedLocation, capturedUsn, capturedHost, cancellationToken);
+                    if (device is not null)
+                        found[capturedKey] = device;
+                }
+                catch
+                {
+                    // 单台设备的描述文件失败（超时/断开/HttpClient 已释放）不影响整体发现结果
+                }
+            }, CancellationToken.None));
+        }
+
+        // 窗口结束后再等描述文件落地（最多再等 4 秒），保证返回的设备信息完整
+        if (pendingDescriptions.Count > 0)
+        {
+            try
+            {
+                await Task.WhenAny(Task.WhenAll(pendingDescriptions), Task.Delay(TimeSpan.FromSeconds(4), cancellationToken));
+            }
+            catch (OperationCanceledException)
+            {
+                // 取消时直接返回已解析部分
+            }
         }
 
         return found.Values
@@ -188,6 +221,25 @@ public sealed class DlanDiscoveryService : IDlanDiscoveryService
         }
 
         return addresses;
+    }
+
+    /// <summary>
+    /// 先用 SSDP 响应本身建一个"仅知道存在"的设备占位，描述文件到货后再整体替换。
+    /// 这样并发拉描述文件时不会因为慢设备拖住整个发现过程。
+    /// </summary>
+    private DlanDevice BuildPlaceholderDevice(string location, string usnHeader, string host)
+    {
+        var device = new DlanDevice
+        {
+            Name = string.IsNullOrWhiteSpace(usnHeader) ? host : (usnHeader.Split("::", 2)[0] ?? host),
+            IpAddress = host,
+            Location = location,
+            Usn = string.IsNullOrWhiteSpace(usnHeader) ? location : usnHeader,
+            ModelName = string.Empty,
+            IsOnline = true
+        };
+        device.AttachLocalizer(localization);
+        return device;
     }
 
     private async Task<DlanDevice?> TryCreateDeviceAsync(

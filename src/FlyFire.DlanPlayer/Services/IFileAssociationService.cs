@@ -12,8 +12,11 @@ public interface IFileAssociationService
     /// <summary>ProgId 的 open 命令是否已经指向当前 exe（换目录后会自动更新）。</summary>
     bool IsRegistered { get; }
 
-    /// <summary>是否已把这些扩展名的默认程序都指向本播放器。</summary>
+    /// <summary>是否已把这些扩展名的默认程序都指向本播放器（按系统实际生效的 UserChoice 判断）。</summary>
     bool IsDefault { get; }
+
+    /// <summary>最近一次 SetDefault(true) 是否因为 Win10/11 限制而改为打开系统「默认应用」页。</summary>
+    bool OpenedSystemSettings { get; }
 
     /// <summary>登记 ProgId + 每个扩展名的 OpenWithProgids，让本播放器出现在「打开方式」里；不动用户现有默认程序。</summary>
     void Register();

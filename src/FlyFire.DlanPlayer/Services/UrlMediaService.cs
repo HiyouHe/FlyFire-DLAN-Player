@@ -176,19 +176,29 @@ public sealed class UrlMediaService : IUrlMediaService
         }
     }
 
+    // 复用单个 HttpClient：以前每次解析网页都 new 一个再释放，地址栏频繁试用会把
+    // 本地端口耗在 TIME_WAIT 上。直连（不走系统代理），与局域网媒体场景保持一致。
+    private static readonly HttpClient HtmlClient = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        Proxy = null,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(20)
+    };
+
     private async Task<IReadOnlyList<UrlMediaResult>> ResolveByHtmlAsync(
         Uri uri, CancellationToken cancellationToken)
     {
         string html;
         try
         {
-            using var client = new HttpClient(new HttpClientHandler { UseProxy = false, Proxy = null })
-            {
-                Timeout = TimeSpan.FromSeconds(20)
-            };
-            client.DefaultRequestHeaders.TryAddWithoutValidation(
+            using var pageRequest = new HttpRequestMessage(HttpMethod.Get, uri);
+            pageRequest.Headers.TryAddWithoutValidation(
                 "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FlyFire DLAN Player");
-            html = await client.GetStringAsync(uri, cancellationToken);
+            using var pageResponse = await HtmlClient.SendAsync(pageRequest, cancellationToken);
+            html = await pageResponse.Content.ReadAsStringAsync(cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

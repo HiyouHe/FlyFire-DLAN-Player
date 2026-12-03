@@ -160,11 +160,47 @@ begin
             and (Installed = 1);
 end;
 
-{ libVLC 播放内核由程序自行下载到 %LOCALAPPDATA%，这里只做提示 }
+{ libVLC 播放内核由程序自行下载到 %LOCALAPPDATA%\runtime\libvlc\<版本>\vlc-<版本>\libvlc.dll，
+  以前只查 runtime\libvlc.dll 与 runtime\libvlc\libvlc.dll 两个固定路径，
+  实际布局带了两级版本子目录，导致已经装好内核的机器仍显示"未下载"。
+  这里按有限深度递归查找。 }
+function HasLibvlcUnder(Root: String; Depth: Integer): Boolean;
+var
+  FindRec: TFindRec;
+  Child: String;
+begin
+  Result := False;
+  if (Depth < 0) or (not DirExists(Root)) then
+    Exit;
+
+  if FileExists(AddBackslash(Root) + 'libvlc.dll') then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  if FindFirst(AddBackslash(Root) + '*', FindRec) then
+  try
+    repeat
+      if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          Child := AddBackslash(Root) + FindRec.Name;
+          if HasLibvlcUnder(Child, Depth - 1) then
+          begin
+            Result := True;
+            Exit;
+          end;
+        end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+end;
+
 function HasVlcRuntime(): Boolean;
 begin
-  Result := FileExists(ExpandConstant('{localappdata}\FlyFire DLAN Player\runtime\libvlc.dll'))
-         or FileExists(ExpandConstant('{localappdata}\FlyFire DLAN Player\runtime\libvlc\libvlc.dll'));
+  Result := HasLibvlcUnder(ExpandConstant('{localappdata}\FlyFire DLAN Player\runtime'), 3);
 end;
 
 function IsDotNetReady(): Boolean;
@@ -455,7 +491,31 @@ end;
 { ---------- 卸载：询问是否删除本地数据 ---------- }
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Exts: TArrayOfString;
+  I: Integer;
+  ExtKey, DefaultProg: String;
 begin
+  // 卸载时先清掉本程序写在 HKCU 的文件关联，否则"打开方式"里会一直挂着已删除的程序，
+  // 双击媒体文件还会弹"找不到应用"
+  if CurUninstallStep = usUninstall then
+  begin
+    // 逐个清掉本程序在扩展名下写的「打开方式」候选值，以及被我们接管的默认值
+    Exts := ['mp4', 'mkv', 'avi', 'mov', 'flv', 'f4v', 'ts', 'm2ts', 'mts', 'webm',
+             'wmv', 'asf', 'mpg', 'mpeg', 'vob', 'rmvb', 'rm', '3gp', 'ogv', 'divx',
+             'mp3', 'flac', 'aac', 'wav', 'm4a', 'opus', 'ogg', 'wma', 'ape', 'm3u', 'm3u8'];
+    for I := 0 to GetArrayLength(Exts) - 1 do
+    begin
+      ExtKey := 'Software\Classes\.' + Exts[I];
+      RegDeleteValue(HKCU, ExtKey + '\OpenWithProgids', 'FlyFireDLANPlayer.Media');
+      if RegQueryStringValue(HKCU, ExtKey, '', DefaultProg) and
+         (CompareText(DefaultProg, 'FlyFireDLANPlayer.Media') = 0) then
+        RegDeleteValue(HKCU, ExtKey, '');
+    end;
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\FlyFireDLANPlayer.Media');
+    Log('已清理文件关联：ProgId + ' + IntToStr(GetArrayLength(Exts)) + ' 个扩展名');
+  end;
+
   if CurUninstallStep = usPostUninstall then
   begin
     if MsgBox('是否同时删除本程序的本地数据？' + #13#10 + #13#10 +

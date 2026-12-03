@@ -29,9 +29,16 @@ public sealed class CastService : ICastService
     }
 
     // 局域网 DLNA 必须直连，禁用系统代理；超时按设置动态取值。
-    private HttpClient CreateHttp() => new(new HttpClientHandler { UseProxy = false, Proxy = null })
+    // HttpClient 必须复用：投屏诊断每 15 秒一次、每次拖动进度条再来一次，
+    // 每次 new + Dispose 会把 TIME_WAIT 堆满，长时间使用后投屏会突然"没反应"。
+    private readonly HttpClient http = new(new SocketsHttpHandler
     {
-        Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60))
+        UseProxy = false,
+        Proxy = null,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
     };
 
     public async Task CastAsync(
@@ -339,7 +346,7 @@ public sealed class CastService : ICastService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#{action}\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
-        using var http = CreateHttp();
+        http.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60));
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)

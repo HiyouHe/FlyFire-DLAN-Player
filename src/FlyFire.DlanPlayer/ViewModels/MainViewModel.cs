@@ -637,9 +637,11 @@ public sealed partial class MainViewModel : ObservableObject
         if (double.IsNaN(value) || double.IsInfinity(value))
             return;
 
-        // 时长未知（LengthSeconds<=0）时不钳到 0，允许网络流按点击位置跳转
-        var max = LengthSeconds;
-        var seconds = (long)Math.Clamp(Math.Round(value), 0, Math.Max(0, max));
+        // 时长未知（LengthSeconds<=0）时不能钳到 0：直播/HLS/未知时长源的 Length 一直是 0，
+        // 钳位会把任何拖动都变成"回到 0 秒"。只在已知时长时才限制上界。
+        var seconds = LengthSeconds > 0
+            ? (long)Math.Clamp(Math.Round(value), 0, LengthSeconds)
+            : (long)Math.Max(0, Math.Round(value));
 
         // 保存跳转前的播放状态：部分播放器在 Seek 后会自行恢复播放，需显式还原用户原状态
         var wasPlaying = playbackService.IsPlaying;
@@ -1032,7 +1034,23 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = L("StatusReadingShare");
         try
         {
-            var shares = await shareService.GetSharesAsync(device, objectId);
+            // 自动翻页：设备的 ContentDirectory 一次只给一页（RequestedCount 上限 5000），
+            // 以前只取第一页，目录里超过一页的条目会静默消失。这里按 StartingIndex 拉到总数为准，
+            // 最多 20 页兜底，防止设备返回异常 TotalMatches 时死循环。
+            // 设备不报总数、但返回的条目填满一页时，也再探一页（下一页为空即结束）。
+            var shares = new List<MediaItem>();
+            var page = await shareService.GetSharesAsync(device, objectId);
+            shares.AddRange(page.Items);
+            var mayHaveMore = shares.Count < page.TotalMatches || page.Items.Count >= 200;
+            for (var guard = 0; guard < 20 && mayHaveMore; guard++)
+            {
+                var next = await shareService.GetSharesAsync(device, objectId, shares.Count);
+                if (next.Items.Count == 0)
+                    break;
+                shares.AddRange(next.Items);
+                mayHaveMore = shares.Count < next.TotalMatches || next.Items.Count >= 200;
+            }
+
             MediaItems.Clear();
             foreach (var item in shares)
                 MediaItems.Add(item);
@@ -1823,8 +1841,12 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        IsDefaultPlayer = true;
-        StatusText = L("StatusAssocDefaultOn");
+        // 以注册表真实状态为准：Win10/11 上 UserChoice 抢占不了，这里如实回显"未设为默认"，
+        // 同时提示用户刚才弹出的系统页面里去选，避免"提示成功但其实没生效"。
+        IsDefaultPlayer = fileAssociationService.IsDefault;
+        StatusText = fileAssociationService.OpenedSystemSettings && !IsDefaultPlayer
+            ? L("StatusAssocSystemPage")
+            : L("StatusAssocDefaultOn");
     }
 
     /// <summary>撤销默认：只删自己写过的值，原本指向别的播放器的扩展名保持不动。</summary>

@@ -23,10 +23,42 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             WriteCrashLog(args.Exception.ToString());
-            args.Handled = true; // 记录后尽量不让 UI 线程异常直接终止进程
+
+            // 只吞「可恢复」的异常：IO/取消/超时这类是设备掉线、网络抖动的常态，
+            // 让进程继续跑对用户更有利。其余（空引用、状态破坏、DLL 缺失等）继续吞会变成
+            // "界面还在但点什么都没反应"，比直接报错更难排查，所以放行让进程退出。
+            var recoverable = args.Exception is IOException
+                or OperationCanceledException
+                or TimeoutException
+                or UnauthorizedAccessException;
+
+            if (recoverable)
+            {
+                args.Handled = true;
+                return;
+            }
+
+            AppLog.Write($"未处理异常（致命）：{args.Exception.GetType().Name}");
+            if (MainWindow is { IsLoaded: true } window)
+            {
+                MessageBox.Show(
+                    window,
+                    $"发生未预期的错误，程序即将关闭。\r\n\r\n{args.Exception.GetType().Name}: {args.Exception.Message}\r\n\r\n详细信息已写入 logs\\crash.log",
+                    "FlyFire DLAN Player",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            args.Handled = false;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             WriteCrashLog(args.ExceptionObject?.ToString() ?? "未知非 UI 线程异常");
+
+        // Task 里抛出的异常默认无人观察、静默消失（本工程有多处 _ = SomeAsync()）
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            WriteCrashLog($"未观察的 Task 异常：{args.Exception}");
+            args.SetObserved();
+        };
 
         var collection = new ServiceCollection();
         collection.AddSingleton<IDlanDiscoveryService, DlanDiscoveryService>();

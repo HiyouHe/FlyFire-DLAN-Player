@@ -27,6 +27,15 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         ("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip", "SubSourceVosk")
     ];
 
+    // 模型下载复用同一个 HttpClient（单次下载 40MB+，重建客户端毫无意义且会占端口）
+    private static readonly HttpClient ModelClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromMinutes(5)
+    };
+
     private readonly object gate = new();
     private readonly ISettingsService settings;
     private readonly ILocalizationService loc;
@@ -80,8 +89,7 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
                 Path.GetTempPath(), $"flyfire-vosk-{Guid.NewGuid():N}.zip");
             try
             {
-                using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-                using var response = await client.GetAsync(
+                using var response = await ModelClient.GetAsync(
                     source.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 response.EnsureSuccessStatusCode();
 

@@ -160,7 +160,13 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             TimeChanged?.Invoke(ToSeconds(e.Time), ToSeconds(player.Length));
         player.LengthChanged += (_, e) =>
             TimeChanged?.Invoke(ToSeconds(player.Time), ToSeconds(e.Length));
-        mediaPlayer.Playing += (_, _) => StateChanged?.Invoke();
+        mediaPlayer.Playing += (_, _) =>
+        {
+            // 音频输出设备必须在音频输出创建之后才生效：起播前调用 libvlc_audio_output_device_set
+            // 多半返回 -1 被静默忽略（用户表现为"选了设备没反应"），所以每次起播都重放一次。
+            ApplyAudioDevice(player);
+            StateChanged?.Invoke();
+        };
         mediaPlayer.Paused += (_, _) => StateChanged?.Invoke();
         mediaPlayer.Stopped += (_, _) => StateChanged?.Invoke();
         mediaPlayer.EndReached += (_, _) =>
@@ -326,11 +332,31 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
             try { mediaPlayer.SetSpu(desiredSpu); } catch { /* 轨道尚未就绪 */ }
         }
         if (!string.IsNullOrEmpty(desiredAudioDevice))
-        {
-            try { mediaPlayer.SetOutputDevice(desiredAudioDevice, null!); } catch { /* 输出设备失效 */ }
-        }
+            ApplyAudioDevice(mediaPlayer);
         ArmWatchdog();
         StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// 把指定的音频输出设备应用到播放器。OnError 会被重放：起播前和起播后各调一次，
+    /// 因为 libVLC 只有在音频输出存在时才会接受设备切换。
+    /// </summary>
+    private void ApplyAudioDevice(MediaPlayer? player)
+    {
+        if (player is null)
+            return;
+
+        try
+        {
+            // SetOutputDevice(deviceId, module)：module 传 null 表示沿用当前音频输出模块；
+            // 用 string.Empty 而不是 null!，避免可空压断后把 null 传进 native 造成未定义行为
+            var deviceId = string.IsNullOrWhiteSpace(desiredAudioDevice) ? string.Empty : desiredAudioDevice;
+            player.SetOutputDevice(deviceId, string.Empty);
+        }
+        catch
+        {
+            // 设备已被拔出/枚举名变化：保持系统默认输出，不影响播放
+        }
     }
 
     /// <summary>
@@ -593,8 +619,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         if (mediaPlayer is null)
             return;
 
-        // module 传 null 表示使用当前音频输出模块，deviceId 为 null 时恢复系统默认
-        mediaPlayer.SetOutputDevice(deviceId!, null!);
+        ApplyAudioDevice(mediaPlayer);
     }
 
     public float Rate

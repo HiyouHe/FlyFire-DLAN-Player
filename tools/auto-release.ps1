@@ -154,10 +154,21 @@ Write-Log '开始构建安装包…'
 $builder = Join-Path $repo 'installer\build-installer.ps1'
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
-& $builder -Version $version 2>&1 | ForEach-Object { Write-Log $_ }
-$buildCode = $LASTEXITCODE
+$buildOk = $true
+$buildErr = ''
+try {
+    & $builder -Version $version 2>&1 | ForEach-Object { Write-Log $_ }
+    # 关键：脚本里 throw 不会设置 $LASTEXITCODE，读它是读到上一条原生命令的旧值，
+    # 会出现"构建失败但照样发 Release"。这里用 $? / 异常判断，$LASTEXITCODE 只作补充。
+    if (-not $?) { $buildOk = $false; $buildErr = '脚本报告失败' }
+    elseif ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) { $buildOk = $false; $buildErr = "退出码 $LASTEXITCODE" }
+}
+catch {
+    $buildOk = $false
+    $buildErr = $_.Exception.Message
+}
 $ErrorActionPreference = $prevEap
-if ($buildCode -ne 0) { Fail "安装包构建失败（退出码 $buildCode）。" }
+if (-not $buildOk) { Fail "安装包构建失败（$buildErr）。" }
 
 $setup = Join-Path $distDir "FlyFireDLANPlayer-$version-setup.exe"
 if (-not (Test-Path -LiteralPath $setup)) { Fail "未生成安装包：$setup" }

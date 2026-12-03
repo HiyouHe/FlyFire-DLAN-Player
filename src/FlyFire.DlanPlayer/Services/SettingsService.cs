@@ -124,7 +124,15 @@ public sealed class SettingsService : ISettingsService
             if (!string.IsNullOrWhiteSpace(dir))
                 Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(SettingsPath, json);
+
+            // 原子写：直接覆盖时如果断电/崩溃写到一半，settings.json 就成半截 JSON，
+            // 下次启动解析失败会静默回落默认值，用户所有偏好全丢。
+            var temp = SettingsPath + ".tmp";
+            File.WriteAllText(temp, json);
+            if (File.Exists(SettingsPath))
+                File.Replace(temp, SettingsPath, null);
+            else
+                File.Move(temp, SettingsPath);
         }
         catch
         {

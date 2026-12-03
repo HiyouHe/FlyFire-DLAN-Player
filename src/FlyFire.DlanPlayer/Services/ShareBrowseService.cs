@@ -26,14 +26,21 @@ public sealed class ShareBrowseService : IShareBrowseService
     }
 
     // 局域网 DLNA 必须直连，禁用系统代理：否则 192.168 网段的 SOAP 请求会被送到代理并可能返回 403。
-    // 超时按设置动态取值（HttpClient.Timeout 只在请求开始前读取，改设置后下一次请求即生效）。
-    private HttpClient CreateHttp() => new(new HttpClientHandler { UseProxy = false, Proxy = null })
+    // 复用同一个 HttpClient：以前每次 Browse 都 new 一个再 Dispose，翻目录/刷新一多就把
+    // TIME_WAIT 堆满，表现为"用久了列表刷不出来"。超时按设置动态取值。
+    private readonly HttpClient http = new(new SocketsHttpHandler
     {
-        Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60))
+        UseProxy = false,
+        Proxy = null,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
     };
 
-    public async Task<IReadOnlyList<MediaItem>> GetSharesAsync(
-        DlanDevice device, string objectId = "0", CancellationToken cancellationToken = default)
+    public async Task<ShareBrowsePage> GetSharesAsync(
+        DlanDevice device, string objectId = "0", int startingIndex = 0,
+        CancellationToken cancellationToken = default)
     {
         if (!device.CanBrowseShares)
             throw new InvalidOperationException(loc.Get("BrowseNoContentDir"));
@@ -43,6 +50,8 @@ public sealed class ShareBrowseService : IShareBrowseService
             : device.ContentDirectoryServiceType;
         var targetId = string.IsNullOrWhiteSpace(objectId) ? "0" : objectId;
 
+        // 设备不认 RequestedCount=0（部分实现当作"返回 0 条"），给一个较大的分页大小
+        var pageSize = Math.Clamp(settings.BrowsePageSize, 100, 5000);
         var envelope = new XElement(Soap + "Envelope",
             new XAttribute(XNamespace.Xmlns + "s", Soap),
             new XElement(Soap + "Body",
@@ -51,10 +60,8 @@ public sealed class ShareBrowseService : IShareBrowseService
                     new XElement("ObjectID", targetId),
                     new XElement("BrowseFlag", "BrowseDirectChildren"),
                     new XElement("Filter", "*"),
-                    new XElement("StartingIndex", "0"),
-                    // 部分设备（如 FexNode）把 RequestedCount=0 当作「返回 0 条」而非规范的「全部」，
-                    // 这里给一个足够大的值以兼容这类实现，具体大小由设置决定。
-                    new XElement("RequestedCount", Math.Clamp(settings.BrowsePageSize, 100, 5000).ToString()),
+                    new XElement("StartingIndex", Math.Max(0, startingIndex).ToString()),
+                    new XElement("RequestedCount", pageSize.ToString()),
                     new XElement("SortCriteria", string.Empty))));
 
         using var request = new HttpRequestMessage(HttpMethod.Post, device.ContentDirectoryControlUrl)
@@ -64,7 +71,7 @@ public sealed class ShareBrowseService : IShareBrowseService
         request.Headers.TryAddWithoutValidation("SOAPAction", $"\"{serviceType}#Browse\"");
         request.Headers.TryAddWithoutValidation("User-Agent", $"FlyFire DLAN Player/{AppVersion.Display}");
 
-        using var http = CreateHttp();
+        http.Timeout = TimeSpan.FromSeconds(Math.Clamp(settings.SoapTimeoutSeconds, 3, 60));
         using var response = await http.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
@@ -78,6 +85,14 @@ public sealed class ShareBrowseService : IShareBrowseService
 
         var didl = XDocument.Parse(result);
         var items = new List<MediaItem>();
+
+        // NumberReturned / TotalMatches 用于分页：设备共享超过一页时以前会被静默截断
+        var totalMatches = 0;
+        var numberReturned = 0;
+        var totalText = soap.Descendants().FirstOrDefault(e => e.Name.LocalName == "TotalMatches")?.Value;
+        var returnedText = soap.Descendants().FirstOrDefault(e => e.Name.LocalName == "NumberReturned")?.Value;
+        int.TryParse(totalText, out totalMatches);
+        int.TryParse(returnedText, out numberReturned);
 
         foreach (var element in didl.Descendants())
         {
@@ -128,8 +143,21 @@ public sealed class ShareBrowseService : IShareBrowseService
             });
         }
 
-        device.ShareCount = items.Count;
-        return items;
+        // 只有根目录的条目数才代表设备共享总量，子目录的 ShareCount 不覆盖
+        if (startingIndex == 0 && targetId == "0")
+            device.ShareCount = totalMatches > 0 ? totalMatches : items.Count;
+
+        // 设备没给 TotalMatches 时，用「本页是否装满」推断还有没有下一页：
+        // 装满就故意报一个大 1 的总数，让调用方再请求一页，下一页为空自然收尾。
+        int effectiveTotal;
+        if (totalMatches > 0)
+            effectiveTotal = totalMatches;
+        else if (numberReturned > 0)
+            effectiveTotal = startingIndex + numberReturned + (numberReturned >= pageSize ? 1 : 0);
+        else
+            effectiveTotal = startingIndex + items.Count;
+
+        return new ShareBrowsePage(items, effectiveTotal);
     }
 
     private static bool IsSupportedMedia(string classType) =>

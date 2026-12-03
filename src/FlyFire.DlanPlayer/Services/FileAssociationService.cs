@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 
@@ -62,8 +63,7 @@ public sealed class FileAssociationService : IFileAssociationService
             {
                 foreach (var ext in MediaExtensions)
                 {
-                    using var key = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext);
-                    if (!string.Equals(key?.GetValue(null) as string, ProgId, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(ReadEffectiveDefault(ext), ProgId, StringComparison.OrdinalIgnoreCase))
                         return false;
                 }
                 return true;
@@ -75,6 +75,29 @@ public sealed class FileAssociationService : IFileAssociationService
             }
         }
     }
+
+    /// <summary>
+    /// 读取某个扩展名「真正生效」的默认程序。
+    /// Win10 起实际由 Explorer\FileExts\.ext\UserChoice 决定（带哈希校验，程序无法伪造），
+    /// HKCU\Software\Classes\.ext 的默认值只是兜底。以前只读后者，导致
+    /// 明明没生效却显示"已设为默认"、设置也不起作用。
+    /// </summary>
+    private static string? ReadEffectiveDefault(string ext)
+    {
+        using (var userChoice = Registry.CurrentUser.OpenSubKey(
+                   @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\UserChoice"))
+        {
+            var progId = userChoice?.GetValue("ProgId") as string;
+            if (!string.IsNullOrEmpty(progId))
+                return progId;
+        }
+
+        using var classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ext);
+        return classes?.GetValue(null) as string;
+    }
+
+    /// <summary>本次 SetDefault 是否因为系统限制而改为打开系统「默认应用」页。</summary>
+    public bool OpenedSystemSettings { get; private set; }
 
     public void Register()
     {
@@ -107,6 +130,7 @@ public sealed class FileAssociationService : IFileAssociationService
 
     public void SetDefault(bool takeOver)
     {
+        OpenedSystemSettings = false;
         Register();
 
         if (!takeOver)
@@ -132,6 +156,21 @@ public sealed class FileAssociationService : IFileAssociationService
         catch (Exception ex)
         {
             AppLog.Write($"设为默认播放器失败：{ex.Message}");
+        }
+
+        // Win10/11 的 UserChoice 带哈希，第三方程序写不了，直接改类默认值不生效。
+        // 与其让用户以为设置成功，不如老实把系统「默认应用」页打开，让他在系统界面里选。
+        if (OperatingSystem.IsWindowsVersionAtLeast(10))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true });
+                OpenedSystemSettings = true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"打开系统默认应用设置失败：{ex.Message}");
+            }
         }
     }
 

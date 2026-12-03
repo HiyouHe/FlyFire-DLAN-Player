@@ -347,6 +347,16 @@ public partial class MainWindow : Window
     {
         // 本地化服务是 DI 单例，窗口关闭后必须退订，避免持有已关闭窗口引用
         localizationService.LanguageChanged -= RefreshWelcomePage;
+
+        // 计时器与事件同样要退订：否则窗口关掉后 DispatcherTimer 还会回调
+        // PlayPauseCommand / 恢复进度条，对已释放的控件与播放器操作
+        singleClickTimer?.Stop();
+        seekRestoreTimer?.Stop();
+        if (viewModel is not null)
+        {
+            viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            viewModel.PlaybackReady -= UpdateVideoViews;
+        }
         if (mouseHookHandle != IntPtr.Zero)
         {
             UnhookWindowsHookEx(mouseHookHandle);
@@ -361,9 +371,17 @@ public partial class MainWindow : Window
             try
             {
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+
+                // 性能前提：这是 WH_MOUSE_LL 全局钩子，整个系统每一次左键都会进到这里。
+                // 先做最便宜的一次判断——前台窗口不是主窗口就直接放行，绝不在别的程序里
+                // 枚举子窗口、跑 TransformToAncestor、写日志（那会让全系统点击都变卡）。
+                var foreground = GetForegroundWindow();
+                if (foreground == IntPtr.Zero || foreground != mainWindowHandle)
+                    return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+
                 var now = DateTime.UtcNow;
 
-                // 诊断：确认每次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
+                // 诊断：确认本次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
                 var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
                 var cls = new StringBuilder(256);
                 GetClassName(hitWnd, cls, cls.Capacity);
@@ -389,7 +407,6 @@ public partial class MainWindow : Window
                 // 双屏/混合 DPI 下 hitArea（DIP）可能算偏，这条与屏幕无关。
                 var videoRect = GetVideoSurfacePhysicalRect(mainWindowHandle);
                 var inVideoRect = videoRect is { } vr && vr.Contains(data.Pt.X, data.Pt.Y);
-                var foreground = GetForegroundWindow();
 
                 // 关键：命中窗口的顶层根窗口必须就是主窗口。
                 // 设置/关于窗口同属本进程，若只用进程归属判定，点设置菜单的 ComboBox/TabItem
@@ -412,15 +429,18 @@ public partial class MainWindow : Window
 
                 if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
                 {
-                    LogDoubleClick($"DOWN scene={viewModel.Scene} at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
-                                   $"videoSurface={isVideoSurface} inVideoRect={inVideoRect} " +
-                                   $"videoRect={(videoRect is { } v ? $"({v.Left:F0},{v.Top:F0},{v.Width:F0},{v.Height:F0})" : "null")} " +
-                                   $"local=({local.X:F0},{local.Y:F0}) " +
-                                   $"centerRect=({center.X:F0},{center.Y:F0},{center.Width:F0},{center.Height:F0}) " +
-                                   $"winRect={GetWindowPhysicalRect(mainWindowHandle)} " +
-                                   $"wnd={hitWnd} cls={cls} pid={hitPid} self={hitPid == selfPid} " +
-                                   $"root={rootWnd} owner={ownerWnd} mainHit={isMainWindowHit} fg={foreground} " +
-                                   $"main={mainWindowHandle} dbl={isDouble}");
+                    // 只在「真的判定成双击」时写日志：这份日志以前是每次点击都写，
+                    // 全局钩子 + 无轮转会把手感拖垮、把磁盘写满，排查也不需要单击流水账。
+                    if (isDouble)
+                        LogDoubleClick($"DBL at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
+                                       $"videoSurface={isVideoSurface} inVideoRect={inVideoRect} " +
+                                       $"videoRect={(videoRect is { } v ? $"({v.Left:F0},{v.Top:F0},{v.Width:F0},{v.Height:F0})" : "null")} " +
+                                       $"local=({local.X:F0},{local.Y:F0}) " +
+                                       $"centerRect=({center.X:F0},{center.Y:F0},{center.Width:F0},{center.Height:F0}) " +
+                                       $"winRect={GetWindowPhysicalRect(mainWindowHandle)} " +
+                                       $"cls={cls} pid={hitPid} self={hitPid == selfPid} " +
+                                       $"root={rootWnd} owner={ownerWnd} mainHit={isMainWindowHit} " +
+                                       $"main={mainWindowHandle} accept={(hitArea || isVideoSurface || inVideoRect) && isMainWindowHit && hitPid == selfPid}");
 
                     // 用「顶层根窗口（或根所有者）== 主窗口」判定：既能覆盖 static/VLC 子窗口的点击
                     // （其根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
@@ -450,6 +470,8 @@ public partial class MainWindow : Window
         return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
     }
 
+    private static readonly object DoubleClickLogGate = new();
+
     private static void LogDoubleClick(string message)
     {
         try
@@ -458,9 +480,21 @@ public partial class MainWindow : Window
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "FlyFire DLAN Player", "logs");
             Directory.CreateDirectory(dir);
-            File.AppendAllText(
-                Path.Combine(dir, "doubleclick.log"),
-                $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+            var path = Path.Combine(dir, "doubleclick.log");
+            var line = $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}";
+            lock (DoubleClickLogGate)
+            {
+                // 钩子线程和 UI 线程都会写，必须串行；并且要限长，否则会一路涨到几百 MB
+                const long maxBytes = 512 * 1024;
+                if (File.Exists(path) && new FileInfo(path).Length > maxBytes)
+                {
+                    var text = File.ReadAllText(path);
+                    var keepFrom = text.Length / 2;
+                    var newline = text.IndexOf(Environment.NewLine, keepFrom, StringComparison.Ordinal);
+                    File.WriteAllText(path, newline >= 0 ? text[(newline + Environment.NewLine.Length)..] : text[keepFrom..]);
+                }
+                File.AppendAllText(path, line);
+            }
         }
         catch
         {

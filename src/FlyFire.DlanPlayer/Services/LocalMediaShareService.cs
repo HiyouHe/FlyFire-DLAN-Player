@@ -224,21 +224,45 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         var length = info.Length;
         long start = 0, end = length - 1;
 
-        if (range is not null)
+        if (range is not null && length > 0)
         {
-            if (range.Value.Start is long s)
-                start = Math.Clamp(s, 0, Math.Max(0, length - 1));
-            if (range.Value.End is long e)
-                end = Math.Clamp(e, start, Math.Max(0, length - 1));
+            var suffixOnly = range.Value.Start is null && range.Value.End is long;
+            if (suffixOnly)
+            {
+                // Range: bytes=-500 = 只要最后 500 字节。以前被当成 0-500，
+                // 渲染器"拖到末尾"会拿到文件开头，表现为卡住或直接结束。
+                var tail = Math.Clamp(range.Value.End!.Value, 1, Math.Max(1, length));
+                start = length - tail;
+                end = length - 1;
+            }
+            else
+            {
+                if (range.Value.Start is long s && s >= length)
+                {
+                    // 起点越界必须回 416，钳成 1 字节会让播放器算出错误的时长/进度
+                    await WriteResponseAsync(stream,
+                        $"416 Range Not Satisfiable\r\nContent-Range: bytes */{length}", null, null);
+                    return;
+                }
+
+                if (range.Value.Start is long s2)
+                    start = Math.Max(0, s2);
+                if (range.Value.End is long e)
+                    end = Math.Clamp(e, start, Math.Max(0, length - 1));
+            }
         }
 
         var contentLength = length == 0 ? 0 : end - start + 1;
         var status = range is null ? "200 OK" : "206 Partial Content";
+        var mime = ContentType(filePath);
         var headers = new StringBuilder();
         headers.Append("HTTP/1.1 ").Append(status).Append("\r\n");
-        headers.Append("Content-Type: ").Append(ContentType(filePath)).Append("\r\n");
+        headers.Append("Content-Type: ").Append(mime).Append("\r\n");
         headers.Append("Content-Length: ").Append(contentLength).Append("\r\n");
         headers.Append("Accept-Ranges: bytes\r\n");
+        // DLNA 渲染器（尤其老三星/LG、部分功放）会校验这几个头，缺了直接拒绝拉流
+        headers.Append("transferMode.dlna.org: Streaming\r\n");
+        headers.Append("contentFeatures.dlna.org: ").Append(BuildContentFeatures(mime)).Append("\r\n");
         if (range is not null && length > 0)
             headers.Append("Content-Range: bytes ").Append(start).Append('-').Append(end)
                    .Append('/').Append(length).Append("\r\n");
@@ -278,6 +302,24 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         if (content.Length > 0)
             await stream.WriteAsync(Encoding.UTF8.GetBytes(content));
     }
+
+    /// <summary>
+    /// DLNA contentFeatures 串：OP=01 表示支持 Range 随机定位，CI=0 表示不转码，
+    /// FLAGS 用标准 streaming 位。渲染器据此决定能否拖动进度。
+    /// </summary>
+    private static string BuildContentFeatures(string mime) =>
+        $"DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000;DLNA.ORG_PN={PnForMime(mime)}";
+
+    private static string PnForMime(string mime) => mime switch
+    {
+        "video/mp4" => "AVC_MP4_MP_SD_AAC_MULT5",
+        "video/mpeg" => "MPEG_PS_PAL",
+        "video/x-matroska" => string.Empty,
+        "audio/mpeg" => "MP3",
+        "audio/mp4" => "AAC_ISO_320",
+        "audio/wav" => "LPCM",
+        _ => string.Empty
+    };
 
     private static string ContentType(string path)
     {

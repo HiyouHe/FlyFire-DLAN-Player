@@ -12,7 +12,9 @@
 # 之后复用；两者都会校验数字签名，签名不是 Microsoft / .NET 时直接中止，避免把被替换的安装器打进包里。
 
 param(
-    [string]$Version = "0.0.37",
+    # 不传就自动读 csproj 的 <Version>：以前默认值写死 0.0.37，不带参数跑会拿错目录、
+    # 打出文件名/安装目录/卸载项全错的包
+    [string]$Version = "",
     [switch]$SkipPublish,
     [switch]$SkipRedistCheck
 )
@@ -20,6 +22,18 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $redist = Join-Path $PSScriptRoot 'redist'
+$csprojPath = Join-Path $repo 'src\FlyFire.DlanPlayer\FlyFire.DlanPlayer.csproj'
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $projText = Get-Content -LiteralPath $csprojPath -Raw
+    if ($projText -match '<Version>\s*([0-9]+(?:\.[0-9]+){1,3})\s*</Version>') {
+        $Version = $Matches[1]
+    } else {
+        throw "未指定 -Version，且 csproj 里没有可用的 <Version> 节点：$csprojPath"
+    }
+    Write-Host "版本号取自 csproj：$Version"
+}
+
 $publishDir = Join-Path $repo "publish\$Version"
 $distDir = Join-Path $repo 'dist'
 
@@ -43,7 +57,14 @@ Write-Host "ISCC: $iscc"
 if (-not $SkipPublish) {
     $dotnet = Join-Path $env:USERPROFILE '.dotnet\dotnet.exe'
     if (-not (Test-Path -LiteralPath $dotnet)) { $dotnet = 'dotnet' }
-    $csproj = Join-Path $repo 'src\FlyFire.DlanPlayer\FlyFire.DlanPlayer.csproj'
+    $csproj = $csprojPath
+
+    # 发布目录必须先清空：dotnet publish -o 只覆盖同名文件，删掉的依赖、改名的资源
+    # 会以旧文件形式留下来一起打进安装包（表现为"升级了但行为还是旧的"）
+    if (Test-Path -LiteralPath $publishDir) {
+        Write-Host "清理旧的发布目录：$publishDir"
+        Remove-Item -LiteralPath $publishDir -Recurse -Force
+    }
 
     Write-Host "发布 $Version -> $publishDir"
     & $dotnet publish $csproj -c Release `
