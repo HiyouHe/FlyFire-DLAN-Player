@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.61** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.62** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,14 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.62 — the left panel's right border finally drags
+
+- Symptom: the panel splitters could not be grabbed, the left border worst of all.
+- Cause: the centre area hosts the LibVLC video window and the IE-based welcome page — both are **HwndHost native child windows** drawn above the WPF surface, so clicks there never reach WPF. In 0.0.60 each splitter was centred on a 0-px splitter column, leaving only about 1–3 px on the panel side and the rest swallowed by the native window.
+- Fix: both splitters are 6 px wide and sit entirely inside their own panel's cell (left panel right-aligned, right panel left-aligned). The divider is still visually 0 px.
+- Verified by point probing with UIA: before, the LibVLC child window began right after x=283 and the thumb had ~1 px; now all 6 px of the thumb land inside the panel and the cursor turns into a left-right arrow on the edge.
+- Keyboard resizing still works and stays independent per side (left 240→360, right unchanged).
 
 ### 0.0.61 — the icon tries to land on the taskbar on first launch
 

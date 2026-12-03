@@ -154,14 +154,16 @@
                 <ColumnDefinition x:Name="RightColumn" Width="240"/>
             </Grid.ColumnDefinitions>
 
-            <!-- 分割线占 0 像素（视觉上不占位，靠左右面板自带的 1px 边框分隔），
-                 但拖动条本身伸出 3 像素做热区，鼠标照样能抓 -->
-            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="7" Panel.ZIndex="100"
-                          HorizontalAlignment="Center" VerticalAlignment="Stretch"
+            <!-- 分割线占 0 像素（视觉上不占位，靠左右面板自带的 1px 边框分隔）。
+                 拖动条必须整块落在左右面板自己的格子内：中间区是 LibVLC 视频窗口/网页 IE 控件这类
+                 HwndHost 子窗口，它以独立 HWND 绘制在主窗口之上，伸进中间区的部分根本收不到鼠标，
+                 之前用 Center 对齐只有 3 像素落在面板侧，所以左侧边框几乎拖不动。 -->
+            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="6" Panel.ZIndex="100"
+                          HorizontalAlignment="Right" VerticalAlignment="Stretch"
                           Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                           Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
-            <GridSplitter x:Name="RightSplitter" Grid.Column="3" Width="7" Panel.ZIndex="100"
-                          HorizontalAlignment="Center" VerticalAlignment="Stretch"
+            <GridSplitter x:Name="RightSplitter" Grid.Column="3" Width="6" Panel.ZIndex="100"
+                          HorizontalAlignment="Left" VerticalAlignment="Stretch"
                           Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                           Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
 
