@@ -76,6 +76,23 @@ if (-not (Test-Path -LiteralPath $gh)) { $gh = 'gh' }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail '未找到 git，请检查 PATH。' }
 if (-not (Get-Command $gh -ErrorAction SilentlyContinue) -and $gh -ne 'gh') { Fail '未找到 gh，请检查 PATH。' }
 
+# gh 的登录态存在 Windows 凭据管理器（keyring）里，会不定时失效（表现为 release create 返回 404）。
+# git 自己用的那份令牌通常还活着，拿它兜底，避免"代码推上去了但 Release 建不出来"。
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+$null = & $gh auth token 2>$null
+$ghTokenOk = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+if (-not $ghTokenOk) {
+    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill 2>&1
+    $fallback = ($cred | Select-String '^password=').Line -replace '^password=', ''
+    if ([string]::IsNullOrWhiteSpace($fallback)) {
+        Fail 'gh 未登录，且从 git 凭据管理器也拿不到令牌。请先运行：gh auth login'
+    }
+    $env:GH_TOKEN = $fallback.Trim()
+    Write-Log 'gh 登录态失效，已临时改用 git 凭据管理器中的令牌（GH_TOKEN）。建议之后重跑 gh auth login。' 'WARN'
+}
+
 Set-Location -LiteralPath $repo
 
 # ---------------------------------------------------------------------------
