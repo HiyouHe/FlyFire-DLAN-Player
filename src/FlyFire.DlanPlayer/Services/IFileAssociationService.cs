@@ -19,9 +19,6 @@ public interface IFileAssociationService
     /// </summary>
     (int Matched, int Total) DefaultCoverage { get; }
 
-    /// <summary>是否有至少一个扩展名已经真正用本播放器打开。</summary>
-    bool IsDefault { get; }
-
     /// <summary>最近一次 SetDefault(true) 是否因为 Win10/11 限制而改为打开系统「默认应用」页。</summary>
     bool OpenedSystemSettings { get; }
 

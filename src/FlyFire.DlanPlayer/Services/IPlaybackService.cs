@@ -11,13 +11,15 @@ public interface IPlaybackService
     /// <summary>
     /// 初始化/重建播放内核。解码模式、显卡、音频滤镜任一变化都会重建，重建后立即生效。
     /// </summary>
+    /// <param name="audioDeviceId">期望的音频输出设备 ID；null/空表示系统默认。</param>
     void Initialize(
         string libraryPath,
         string decodeMode = "auto",
         int gpuAdapterIndex = -1,
         bool eqEnabled = false,
         int eqPresetIndex = 0,
-        bool volumeNormalize = false);
+        bool volumeNormalize = false,
+        string? audioDeviceId = null);
 
     string DecodeInfo { get; }
 

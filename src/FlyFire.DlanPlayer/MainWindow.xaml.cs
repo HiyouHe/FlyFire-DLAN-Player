@@ -373,9 +373,21 @@ public partial class MainWindow : Window
                 var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
                 var now = DateTime.UtcNow;
 
-                // 时间戳+双击判定必须放在最前面：窗口在后台时，第一次点击只负责激活窗口，
-                // 钩子紧接着就提前返回了。若跳过记录，"从别的程序点回播放器再立刻双击画面"
-                // 会因为找不到上一次点击而被判成单击，用户得再双击一次才能进全屏。
+                // 这是 WH_MOUSE_LL 全局钩子，整个系统每一次左键都会进到这里。
+                // 第一道闸用「命中的窗口是否属于本进程」：两次极轻的 API 调用（不跨进程读内存），
+                // 目的是把别的程序里的点击彻底挡在双击计时之外——否则用户在一览器里连点两下、
+                // 再切回播放器在同一屏幕位置点一下，会因「时间 < 400 ms 且坐标差 < 10 px」
+                // 被误判成双击，本该暂停却直接进了全屏。
+                var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
+                GetWindowThreadProcessId(hitWnd, out var hitPid);
+                var selfPid = (uint)Environment.ProcessId;
+                if (hitPid != selfPid)
+                    return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+
+                // 时间戳+双击判定放在这里、早于前台窗口判断：窗口在后台时，第一次点击只负责
+                // 激活窗口（此时前台窗口还不是主窗口），若跳过记录，"从别的程序点回播放器
+                // 再立刻双击画面"会找不到上一次点击而被判成单击，用户得再双击一次才能进全屏。
+                // 注意记录范围已由上面的进程归属闸限定为本进程窗口内的点击。
                 var isDouble =
                     (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
                     Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
@@ -384,19 +396,15 @@ public partial class MainWindow : Window
                 lastMouseDownX = data.Pt.X;
                 lastMouseDownY = data.Pt.Y;
 
-                // 性能前提：这是 WH_MOUSE_LL 全局钩子，整个系统每一次左键都会进到这里。
-                // 先做最便宜的一次判断——前台窗口不是主窗口就直接放行，绝不在别的程序里
+                // 第二道闸：前台窗口不是主窗口就直接放行，绝不在别的程序里
                 // 枚举子窗口、跑 TransformToAncestor、写日志（那会让全系统点击都变卡）。
                 var foreground = GetForegroundWindow();
                 if (foreground == IntPtr.Zero || foreground != mainWindowHandle)
                     return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
 
                 // 诊断：确认本次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
-                var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
                 var cls = new StringBuilder(256);
                 GetClassName(hitWnd, cls, cls.Capacity);
-                GetWindowThreadProcessId(hitWnd, out var hitPid);
-                var selfPid = (uint)Environment.ProcessId;
 
                 var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
                 var center = CenterArea.TransformToAncestor(this)
@@ -684,7 +692,11 @@ public partial class MainWindow : Window
             return;
 
         AudioMenu.Items.Clear();
-        var current = viewModel.PlaybackService.CurrentAudioDeviceId;
+        // 内核已起时以 libVLC 的当前设备为准（可能已被自动回退）；未起播时显示上次保存的选择，
+        // 否则重启后菜单会把「系统默认」勾上，与真实将要生效的设备不一致。
+        var current = viewModel.PlaybackService.IsInitialized
+            ? viewModel.PlaybackService.CurrentAudioDeviceId
+            : viewModel.SavedAudioDeviceId;
 
         var defaultItem = new MenuItem
         {
@@ -695,7 +707,7 @@ public partial class MainWindow : Window
         };
         defaultItem.Click += (_, _) =>
         {
-            viewModel.PlaybackService.SetAudioDevice(null);
+            viewModel.SetAudioDevice(null);
             StatusHint(viewModel.L("AudioSwitchedDefault"));
         };
         AudioMenu.Items.Add(defaultItem);
@@ -731,7 +743,7 @@ public partial class MainWindow : Window
                 };
                 item.Click += (_, _) =>
                 {
-                    viewModel.PlaybackService.SetAudioDevice(device.DeviceIdentifier);
+                    viewModel.SetAudioDevice(device.DeviceIdentifier);
                     StatusHint(viewModel.L("AudioSwitchedTo", name));
                 };
                 AudioMenu.Items.Add(item);

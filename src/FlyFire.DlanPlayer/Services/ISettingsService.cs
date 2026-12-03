@@ -51,5 +51,8 @@ public interface ISettingsService
     /// <summary>是否启用音量标准化（压制片源间的音量差）。</summary>
     bool VolumeNormalize { get; set; }
 
+    /// <summary>选定的音频输出设备 ID；null/空表示跟随系统默认。重启后沿用。</summary>
+    string? AudioDeviceId { get; set; }
+
     void Save();
 }

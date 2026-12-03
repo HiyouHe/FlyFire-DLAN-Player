@@ -74,7 +74,8 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         int gpuAdapterIndex = -1,
         bool eqEnabled = false,
         int eqPresetIndex = 0,
-        bool volumeNormalize = false)
+        bool volumeNormalize = false,
+        string? audioDeviceId = null)
     {
         if (string.IsNullOrWhiteSpace(libraryPath))
             return;
@@ -85,6 +86,9 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         this.eqEnabled = eqEnabled;
         this.eqPresetIndex = eqPresetIndex;
         this.volumeNormalize = volumeNormalize;
+        // 每次初始化都按调用方给的值刷新期望设备：null/空 = 系统默认，
+        // 这样重建内核（切解码器/显卡/EQ）后不会悄悄把用户选的设备丢掉。
+        desiredAudioDevice = string.IsNullOrWhiteSpace(audioDeviceId) ? null : audioDeviceId;
 
         lock (CoreLock)
         {

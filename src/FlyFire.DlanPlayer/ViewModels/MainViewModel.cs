@@ -947,7 +947,8 @@ public sealed partial class MainViewModel : ObservableObject
         var libraryDirectory = Path.GetDirectoryName(status.LibraryPath);
         playbackService.Initialize(
             string.IsNullOrWhiteSpace(libraryDirectory) ? status.Directory : libraryDirectory,
-            SelectedDecodeMode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
+            SelectedDecodeMode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex, VolumeNormalize,
+            settingsService.AudioDeviceId);
         PlaybackReady?.Invoke();
         Volume = playbackService.Volume;
         RefreshDecodeInfo();
@@ -1494,7 +1495,8 @@ public sealed partial class MainViewModel : ObservableObject
         var resumePosition = playbackService.Time;
         SaveHistoryPosition();
         playbackService.Stop();
-        playbackService.Initialize(RuntimePath, mode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
+        playbackService.Initialize(RuntimePath, mode, SelectedGpuIndex, EqEnabled, SelectedEqPresetIndex,
+            VolumeNormalize, settingsService.AudioDeviceId);
         PlaybackReady?.Invoke();
         RefreshDecodeInfo();
 
@@ -1729,7 +1731,7 @@ public sealed partial class MainViewModel : ObservableObject
         SaveHistoryPosition();
         playbackService.Stop();
         playbackService.Initialize(RuntimePath, playbackService.DecodeMode, SelectedGpuIndex,
-            EqEnabled, SelectedEqPresetIndex, VolumeNormalize);
+            EqEnabled, SelectedEqPresetIndex, VolumeNormalize, settingsService.AudioDeviceId);
         PlaybackReady?.Invoke();
 
         if (wasPlaying && resumeMedia is not null)
@@ -2018,6 +2020,25 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>点投屏按钮时快速发现可投屏设备：短窗口 SSDP，合并进设备列表后返回可投屏集合。</summary>
+    /// <summary>上次保存的音频输出设备（null=系统默认），供未起播时的菜单勾选状态使用。</summary>
+    public string? SavedAudioDeviceId => settingsService.AudioDeviceId;
+
+    /// <summary>
+    /// 切换音频输出设备并持久化。deviceId 为空表示跟随系统默认。
+    /// 选中的设备会写进 settings.json，下次启动 / 重建播放内核时按此恢复。
+    /// </summary>
+    public void SetAudioDevice(string? deviceId)
+    {
+        var normalized = string.IsNullOrWhiteSpace(deviceId) ? null : deviceId;
+        playbackService.SetAudioDevice(normalized);
+
+        if (string.Equals(settingsService.AudioDeviceId, normalized, StringComparison.Ordinal))
+            return;
+
+        settingsService.AudioDeviceId = normalized;
+        settingsService.Save();
+    }
+
     public async Task<IReadOnlyList<DlanDevice>> DiscoverCastDevicesAsync()
     {
         try
@@ -2223,12 +2244,26 @@ public sealed partial class MainViewModel : ObservableObject
                 if (device is null || !IsCasting)
                     break;
 
-                var remote = await castService.GetPositionSecondsAsync(device, token);
-                var local = Math.Max(0, playbackService.Time);
-                if (remote is null)
-                    CastLog.Write($"巡检：{device.Name} 进度读取失败/不支持（本机 {local}s）— 接收端可能已停止或设备不支持 GetPositionInfo");
-                else
-                    CastLog.Write($"巡检：{device.Name} 接收端 {remote}s / 本机 {local}s / 差 {local - remote.Value}s");
+                // try 必须留在循环体内部：GetPositionSecondsAsync 超时会抛 TimeoutException，
+                // 若让它穿出循环，一次超时就会永久结束整条巡检线程，之后 cast.log 再无记录。
+                try
+                {
+                    var remote = await castService.GetPositionSecondsAsync(device, token);
+                    var local = Math.Max(0, playbackService.Time);
+                    if (remote is null)
+                        CastLog.Write($"巡检：{device.Name} 进度读取失败/不支持（本机 {local}s）— 接收端可能已停止或设备不支持 GetPositionInfo");
+                    else
+                        CastLog.Write($"巡检：{device.Name} 接收端 {remote}s / 本机 {local}s / 差 {local - remote.Value}s");
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    var local = Math.Max(0, playbackService.Time);
+                    CastLog.Write($"巡检：{device.Name} 读取异常（本机 {local}s，下一轮重试）：{ex.Message}");
+                }
             }
         }
         catch (OperationCanceledException) { }

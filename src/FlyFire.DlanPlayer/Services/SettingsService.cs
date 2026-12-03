@@ -116,6 +116,12 @@ public sealed class SettingsService : ISettingsService
         set => data.VolumeNormalize = value;
     }
 
+    public string? AudioDeviceId
+    {
+        get => data.AudioDeviceId;
+        set => data.AudioDeviceId = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
     public void Save()
     {
         try
@@ -199,5 +205,6 @@ public sealed class SettingsService : ISettingsService
         public bool EqEnabled { get; set; } = false;
         public int EqPreset { get; set; } = 0;
         public bool VolumeNormalize { get; set; } = false;
+        public string? AudioDeviceId { get; set; } = null;
     }
 }
