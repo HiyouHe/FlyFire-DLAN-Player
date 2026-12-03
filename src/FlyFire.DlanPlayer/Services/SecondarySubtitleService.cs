@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace FlyFire.DlanPlayer.Services;
@@ -27,7 +28,7 @@ public sealed class SecondarySubtitleService : ISecondarySubtitleService
 
         try
         {
-            var text = File.ReadAllText(path);
+            var text = ReadTextAuto(path);
             var extension = Path.GetExtension(path).ToLowerInvariant();
             var parsed = extension is ".ass" or ".ssa" ? ParseAss(text) : ParseSrtOrVtt(text);
             if (parsed.Count == 0)
@@ -197,6 +198,45 @@ public sealed class SecondarySubtitleService : ISecondarySubtitleService
             result.Add((start, end, body));
         }
         return result;
+    }
+
+    /// <summary>
+    /// 按内容判断编码读字幕：老字幕大量是 GBK/GB18030（国内字幕组），
+    /// 以前直接 File.ReadAllText（UTF-8）读进来就是满屏乱码。
+    /// 顺序：BOM → 严格 UTF-8 校验 → GB18030 → 退回宽松 UTF-8。
+    /// </summary>
+    private static string ReadTextAuto(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        if (bytes.Length == 0)
+            return string.Empty;
+
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Encoding.UTF8.GetString(bytes, 3, bytes.Length - 3);
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+
+        try
+        {
+            // throwOnInvalidBytes：字节序列不合法就抛，正好用来区分 UTF-8 与非 UTF-8
+            return new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                .GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            try
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                return Encoding.GetEncoding("GB18030").GetString(bytes);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"字幕按 GB18030 解码失败，退回 UTF-8：{ex.Message}");
+                return Encoding.UTF8.GetString(bytes);
+            }
+        }
     }
 
     /// <summary>把 "00:01:23,456" / "0:01:23.45" / VTT 的 "00:12.500" 解析成秒。</summary>

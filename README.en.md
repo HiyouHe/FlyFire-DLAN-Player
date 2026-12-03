@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.48** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.49** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,15 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.49 — code review: stability and resource leaks
+
+- Fixed (destructive): the libVLC runtime update used to wipe the directory before extracting, so a failed extraction destroyed the only working runtime (the app then refused to open any video). Extraction now goes to `runtime.staging` and the live directory is swapped in only after `libvlc.dll` is verified; on failure the old runtime stays, and an interrupted swap is restored on next start.
+- Fixed: AI subtitle startup releases the half-initialized recognizer/capture instead of leaving them in the fields.
+- Fixed: secondary subtitles auto-detect GBK/GB18030 (reading GBK files as UTF-8 produced garbage). Order: BOM → strict UTF-8 → GB18030 → lenient UTF-8.
+- Fixed: cast slices left behind by a crash or power loss (`cache\slices\slice_*.ts`, hundreds of MB each) are cleaned before the next slice, skipping ones in use.
+- Fixed: a failed cast-device discovery no longer reaches the fatal handler; it only shows a status-bar message.
+- Fixed: invalid media paths no longer throw, and the per-file `Media` wrapper is disposed (no accumulating native handles when switching files).
 
 ### 0.0.48 — subtitle menu crash fixed
 

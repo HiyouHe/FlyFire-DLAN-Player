@@ -66,6 +66,11 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
         if (existing.IsReady)
             return existing;
 
+        RecoverInterruptedSwap();
+        existing = GetStatus();
+        if (existing.IsReady)
+            return existing;
+
         progress.Report(0);
         Directory.CreateDirectory(RuntimeDirectory);
 
@@ -110,15 +115,30 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
                 await VerifyAsync(tempZip, cancellationToken);
 
                 status?.Report(loc.Get("RtExtracting"));
-                foreach (var entry in Directory.GetFileSystemEntries(RuntimeDirectory))
+
+                // 解压到 staging 再整体换上，绝不"先清空现役目录再解压"：
+                // 后者在解压中途失败（磁盘满、杀软锁文件、压缩包损坏）时会把原本可用的运行时毁掉，
+                // 用户表现为"程序突然什么视频都打不开"，还得重新走一次几十 MB 下载。
+                var staging = RuntimeDirectory + ".staging";
+                var backup = RuntimeDirectory + ".old";
+                TryDeleteDirectory(staging);
+                try
                 {
-                    if (Directory.Exists(entry))
-                        Directory.Delete(entry, true);
-                    else
-                        File.Delete(entry);
+                    ZipFile.ExtractToDirectory(tempZip, staging, overwriteFiles: true);
+                    if (FindLibraryIn(staging) is null)
+                        throw new InvalidDataException(loc.Get("RtNoDll"));
+
+                    TryDeleteDirectory(backup);
+                    if (Directory.Exists(RuntimeDirectory))
+                        Directory.Move(RuntimeDirectory, backup);
+                    Directory.Move(staging, RuntimeDirectory);
+                    TryDeleteDirectory(backup);
+                }
+                finally
+                {
+                    TryDeleteDirectory(staging);
                 }
 
-                ZipFile.ExtractToDirectory(tempZip, RuntimeDirectory, overwriteFiles: true);
                 File.Delete(tempZip);
 
                 var ready = GetStatus();
@@ -206,9 +226,73 @@ public sealed class LibVlcRuntimeService : ILibVlcRuntimeService
         if (!Directory.Exists(RuntimeDirectory))
             return null;
 
-        return Directory
-            .EnumerateFiles(RuntimeDirectory, "libvlc.dll", SearchOption.AllDirectories)
-            .FirstOrDefault();
+        return FindLibraryIn(RuntimeDirectory);
+    }
+
+    private static string? FindLibraryIn(string directory)
+    {
+        if (!Directory.Exists(directory))
+            return null;
+
+        try
+        {
+            return Directory
+                .EnumerateFiles(directory, "libvlc.dll", SearchOption.AllDirectories)
+                .FirstOrDefault();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"枚举 libvlc.dll 失败（{directory}）：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 处理上一次"staging → 现役目录"替换被中断后留下的残局：
+    /// 现役目录不在而 .old 里还有可用运行时，就先把它搬回来（那是唯一能用的一份），
+    /// 否则清理掉 .old/.staging，避免几十 MB 垃圾长期占着盘。
+    /// </summary>
+    private void RecoverInterruptedSwap()
+    {
+        var staging = RuntimeDirectory + ".staging";
+        var backup = RuntimeDirectory + ".old";
+        TryDeleteDirectory(staging);
+
+        if (Directory.Exists(RuntimeDirectory))
+        {
+            TryDeleteDirectory(backup);
+            return;
+        }
+
+        if (FindLibraryIn(backup) is null)
+        {
+            TryDeleteDirectory(backup);
+            return;
+        }
+
+        try
+        {
+            Directory.Move(backup, RuntimeDirectory);
+            AppLog.Write("恢复上次中断的运行时替换：已从 .old 还原 libvlc 运行时");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"还原 .old 运行时失败（将重新下载）：{ex.Message}");
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex)
+        {
+            // 目录被占用（上一实例残留句柄）时留到下次清理
+            AppLog.Write($"清理目录失败（{path}）：{ex.Message}");
+        }
     }
 
     private static void TryDelete(string path)

@@ -1039,8 +1039,19 @@ public partial class MainWindow : Window
         CastMenu.PlacementTarget = btn;
         CastMenu.IsOpen = true;
 
-        var targets = await viewModel.DiscoverCastDevicesAsync();
-        RebuildMenu(targets);
+        // async void 里抛出的异常会直落 DispatcherUnhandledException → 弹"程序即将关闭"，
+        // 而这里只是"没发现到设备"，绝不能因为这个结束播放。
+        try
+        {
+            var targets = await viewModel.DiscoverCastDevicesAsync();
+            RebuildMenu(targets);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"投屏设备发现失败（不影响播放）：{ex}");
+            viewModel.StatusText = viewModel.L("StatusCastDiscoverFail", ex.Message);
+            RebuildMenu(Array.Empty<DlanDevice>());
+        }
     }
 
     private void AddressBox_KeyDown(object sender, KeyEventArgs e)

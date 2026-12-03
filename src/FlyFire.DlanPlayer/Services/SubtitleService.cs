@@ -185,6 +185,14 @@ public sealed class SubtitleService : ISubtitleService, IDisposable
         }
         catch (Exception ex)
         {
+            // 起不来就把半成品收干净：以前 recognizer 会一直挂在字段上，
+            // 既没采集也没释放，下次 StartAsync 又被 IsListening 判成"没在听"重复创建。
+            var rec = recognizer;
+            recognizer = null;
+            try { capture?.Dispose(); } catch { /* 设备已断开时忽略 */ }
+            capture = null;
+            try { rec?.Dispose(); } catch { /* 释放失败不影响提示 */ }
+
             ModelStatus = loc.Get("SubStartFail", ex.Message);
             status?.Report(ModelStatus);
             return false;

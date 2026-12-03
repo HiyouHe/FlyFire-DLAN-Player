@@ -38,6 +38,8 @@ public sealed class MediaSliceService : IMediaSliceService
         if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath) || startSeconds <= 0)
             return null;
 
+        CleanupStaleSlices();
+
         var output = Path.Combine(SliceDirectory, $"slice_{Guid.NewGuid():N}.ts");
         CastLog.Write($"预切片开始：source={Path.GetFileName(sourcePath)} 起点={startSeconds}s dst={output}");
 
@@ -106,6 +108,39 @@ public sealed class MediaSliceService : IMediaSliceService
             CastLog.Write($"预切片异常：{ex.Message}，回退原文件 + Seek");
             TryDelete(output);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 清理上一次运行（崩溃/断电/被结束进程）遗留的切片文件：
+    /// 正常路径下 Release 会删掉，但进程没了就没人删，这些 TS 每个几百 MB，
+    /// 会在 cache\slices 里静默堆满用户的 C 盘。只删本目录里的 slice_*.ts，且跳过两小时内新建的。
+    /// </summary>
+    private void CleanupStaleSlices()
+    {
+        try
+        {
+            var threshold = DateTime.UtcNow.AddHours(-2);
+            foreach (var file in Directory.EnumerateFiles(SliceDirectory, "slice_*.ts"))
+            {
+                if (generated.ContainsKey(file))
+                    continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) > threshold)
+                        continue;
+                    File.Delete(file);
+                    CastLog.Write($"清理残留切片：{Path.GetFileName(file)}");
+                }
+                catch
+                {
+                    // 正被渲染器占用，下次再清
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            CastLog.Write($"清理残留切片失败（不影响投屏）：{ex.Message}");
         }
     }
 

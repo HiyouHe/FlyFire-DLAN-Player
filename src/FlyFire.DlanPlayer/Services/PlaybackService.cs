@@ -320,12 +320,23 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         // 不再在 UI 线程同步 Stop + Dispose：libVLC 的 Stop()/Dispose() 会等待解码线程退出，
         // 网络流/大文件切换时可能长时间阻塞 UI；MediaPlayer.Media setter 自身会释放旧 Media，
         // 无需手动 Dispose。直接换 Media 即可，让切换异步完成。
-        var media = new Media(libVlc, new Uri(path));
+        // 路径可能来自命令行/地址栏/设备列表，new Uri(path) 对非法字符会抛异常；
+        // 播放路径上抛异常会被上层当成"未处理异常"直接弹崩溃框，所以先安全解析再动手。
+        if (!Uri.TryCreate(path, UriKind.Absolute, out var mediaUri))
+        {
+            AppLog.Write($"无法解析媒体地址，已忽略：{path}");
+            return;
+        }
+
+        var media = new Media(libVlc, mediaUri);
         // DASH 站点（B站等）视频/音频分离：把音频流作为从属输入一起加载，否则只有画面没有声音。
         if (!string.IsNullOrWhiteSpace(slavePath))
             media.AddOption($":input-slave={slavePath}");
         mediaPlayer.Media = media;
         mediaPlayer.Play();
+        // MediaPlayer 自己持有一份原生引用，这里的包装对象用完就要放掉：
+        // 以前每次都 new 不 Dispose，每换一部片就漏一个 Media（原生句柄/解析缓存）。
+        media.Dispose();
         // 重建内核后重新挂载外挂字幕并恢复期望状态（AddSlave 随旧内核一起丢失）
         if (externalSubtitles.Count > 0)
         {
