@@ -946,9 +946,31 @@ public partial class MainWindow : Window
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        ApplySavedPanelWidths();
         WelcomeBrowser.Navigated += WelcomeBrowser_Navigated;
         RefreshWelcomePage();
         viewModel?.InitializeCommand.Execute(null);
+    }
+
+    /// <summary>按上次记住的宽度还原左右栏；没有记录时保持 XAML 里的 240。</summary>
+    private void ApplySavedPanelWidths()
+    {
+        if (viewModel is null)
+            return;
+
+        LeftColumn.Width = new GridLength(viewModel.Settings.LeftPanelWidth);
+        RightColumn.Width = new GridLength(viewModel.Settings.RightPanelWidth);
+    }
+
+    /// <summary>分隔条松手时记住两栏宽度，下次启动沿用。</summary>
+    private void PanelSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (viewModel is null)
+            return;
+
+        viewModel.Settings.LeftPanelWidth = (int)Math.Round(LeftColumn.ActualWidth);
+        viewModel.Settings.RightPanelWidth = (int)Math.Round(RightColumn.ActualWidth);
+        viewModel.Settings.Save();
     }
 
     /// <summary>
@@ -1026,9 +1048,14 @@ public partial class MainWindow : Window
             var fullscreen = viewModel?.IsFullscreen == true;
             // 进出全屏都先把浮层控制条收起来，交给鼠标热区重新触发
             HideFullscreenBar();
-            // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后恢复 240 宽度
-            LeftColumn.Width = new GridLength(fullscreen ? 0 : 240);
-            RightColumn.Width = new GridLength(fullscreen ? 0 : 240);
+            // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后回到用户拖出来的宽度
+            var savedLeft = viewModel?.Settings.LeftPanelWidth ?? 240;
+            var savedRight = viewModel?.Settings.RightPanelWidth ?? 240;
+            // 宽度被压到 0 时 MinWidth 会顶回来，全屏期间临时放开下限
+            LeftColumn.MinWidth = fullscreen ? 0 : 160;
+            RightColumn.MinWidth = fullscreen ? 0 : 160;
+            LeftColumn.Width = new GridLength(fullscreen ? 0 : savedLeft);
+            RightColumn.Width = new GridLength(fullscreen ? 0 : savedRight);
 
             if (fullscreen)
             {

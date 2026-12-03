@@ -442,6 +442,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string cacheSizeText = "0 MB";
     [ObservableProperty] private bool isQueuePanelOpen;
     [ObservableProperty] private string castStatusText = string.Empty;
+    /// <summary>状态栏是否已有投屏提示：有投屏提示时橙色那条独占位置，白字通用状态让位，避免同一句话显示两遍。</summary>
+    [ObservableProperty] private bool hasCastStatus;
     [ObservableProperty] private bool isCasting;
     [ObservableProperty] private bool isLocalMuted;
 
@@ -625,6 +627,7 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(PlayModeKey));
         OnPropertyChanged(nameof(PlayModeToolTip));
     }
+    partial void OnCastStatusTextChanged(string value) => HasCastStatus = !string.IsNullOrWhiteSpace(value);
     partial void OnIsCastingChanged(bool value)
     {
         OnPropertyChanged(nameof(CastButtonText));
@@ -633,6 +636,9 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(CastButtonToolTip));
         CastToDeviceCommand.NotifyCanExecuteChanged();
     }
+    /// <summary>设置存储，供窗口层读写界面尺寸这类不属于播放状态的偏好。</summary>
+    public ISettingsService Settings => settingsService;
+
     /// <summary>浏览共享目录时是否显示「返回播放」：有正在播放的媒体且当前不在播放画面。</summary>
     public bool CanReturnToPlayback => SelectedMedia is not null &&
         Scene is not (AppScene.Playing or AppScene.Fullscreen);

@@ -147,10 +147,22 @@
 
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftColumn" Width="240"/>
+                <ColumnDefinition x:Name="LeftColumn" Width="240" MinWidth="160"/>
+                <ColumnDefinition Width="5"/>
                 <ColumnDefinition x:Name="CenterColumn" Width="*"/>
-                <ColumnDefinition x:Name="RightColumn" Width="240"/>
+                <ColumnDefinition Width="5"/>
+                <ColumnDefinition x:Name="RightColumn" Width="240" MinWidth="160"/>
             </Grid.ColumnDefinitions>
+
+            <!-- 左右栏宽度拖动条：松手后写入设置，下次启动沿用 -->
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          DragCompleted="PanelSplitter_DragCompleted"
+                          Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
+            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="Transparent" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          DragCompleted="PanelSplitter_DragCompleted"
+                          Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
 
             <Border Grid.Column="0" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,0,1,0"
@@ -254,7 +266,7 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" x:Name="CenterArea" Background="#050505"
+            <Grid Grid.Column="2" x:Name="CenterArea" Background="#050505"
                   PreviewMouseLeftButtonDown="CenterArea_MouseLeftButtonDown">
                 <Grid Visibility="{Binding IsDownloadScene, Converter={StaticResource BoolToVisibility}}">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420">
@@ -477,7 +489,7 @@
 
             </Grid>
 
-            <Border Grid.Column="2" Background="{StaticResource PanelBrush}"
+            <Border Grid.Column="4" Background="{StaticResource PanelBrush}"
                     BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="1,0,0,0"
                     Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
                 <DockPanel>
@@ -802,7 +814,9 @@
                 BorderBrush="{StaticResource BorderBrushKey}" BorderThickness="0,1,0,0"
                 Visibility="{Binding IsFullscreen, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0">
-                <TextBlock Text="{Binding StatusText}" Margin="0,0,24,0"/>
+                <!-- 投屏时橙色条的文案与白字相同，白字让位，避免重复显示同一句 -->
+                <TextBlock Text="{Binding StatusText}" Margin="0,0,24,0"
+                           Visibility="{Binding HasCastStatus, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}"/>
                 <TextBlock Text="{Binding CastStatusText}" Margin="0,0,24,0"
                            Foreground="{DynamicResource AccentBrush}"/>
                 <!-- 电视端真实进度：整片投屏时就是片子进度，与本机时间轴分开显示 -->

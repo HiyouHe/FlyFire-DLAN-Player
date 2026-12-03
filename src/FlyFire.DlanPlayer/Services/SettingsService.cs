@@ -122,6 +122,18 @@ public sealed class SettingsService : ISettingsService
         set => data.AudioDeviceId = string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
+    public int LeftPanelWidth
+    {
+        get => data.LeftPanelWidth;
+        set => data.LeftPanelWidth = value;
+    }
+
+    public int RightPanelWidth
+    {
+        get => data.RightPanelWidth;
+        set => data.RightPanelWidth = value;
+    }
+
     public void Save()
     {
         try
@@ -154,6 +166,8 @@ public sealed class SettingsService : ISettingsService
                     loaded.SubtitleFontSize = Clamp(loaded.SubtitleFontSize, 12, 48, 20);
                     loaded.PlayMode = Math.Clamp(loaded.PlayMode, 0, 3);
                     loaded.EqPreset = Math.Clamp(loaded.EqPreset, 0, 5);
+                    loaded.LeftPanelWidth = Clamp(loaded.LeftPanelWidth, 160, 640, 240);
+                    loaded.RightPanelWidth = Clamp(loaded.RightPanelWidth, 160, 640, 240);
                     return loaded;
                 }
             }
@@ -187,5 +201,7 @@ public sealed class SettingsService : ISettingsService
         public int EqPreset { get; set; } = 0;
         public bool VolumeNormalize { get; set; } = false;
         public string? AudioDeviceId { get; set; } = null;
+        public int LeftPanelWidth { get; set; } = 240;
+        public int RightPanelWidth { get; set; } = 240;
     }
 }

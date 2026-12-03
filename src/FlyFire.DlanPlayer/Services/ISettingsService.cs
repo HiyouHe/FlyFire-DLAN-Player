@@ -54,5 +54,11 @@ public interface ISettingsService
     /// <summary>选定的音频输出设备 ID；null/空表示跟随系统默认。重启后沿用。</summary>
     string? AudioDeviceId { get; set; }
 
+    /// <summary>左栏（局域网设备）宽度，像素；用户拖动分隔条后记住。</summary>
+    int LeftPanelWidth { get; set; }
+
+    /// <summary>右栏（播放列表/继续观看）宽度，像素；用户拖动分隔条后记住。</summary>
+    int RightPanelWidth { get; set; }
+
     void Save();
 }

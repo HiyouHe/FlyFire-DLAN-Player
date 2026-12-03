@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.58** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.59** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,12 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.59 — draggable side panels with remembered widths, and no more duplicated status text
+
+- New: both side panels can be resized by dragging their edges (5 px hit area). The left panel stops at 160 px minimum.
+- New: the widths are remembered across restarts instead of snapping back to 240, and fullscreen in/out restores the width you chose.
+- Fixed: the casting notice used to appear twice in the status bar (once white, once orange). When a casting notice is present only the orange one shows.
 
 ### 0.0.58 — casting finally starts where you are: MKV and friends are cast as-is instead of remuxed to TS
 
