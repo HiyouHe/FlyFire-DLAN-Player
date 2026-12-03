@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.50** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.51** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,14 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.51 — fullscreen overlay control bar + playback context menu
+
+- New: **fullscreen overlay control bar** — in fullscreen, move the mouse to the bottom of the screen and a control bar appears (prev / play-pause / stop / next, seek bar, duration, volume, subtitle menu, exit fullscreen); it hides about 2 seconds after the pointer leaves.
+- New: **playback context menu** — right-click on the video while playing or fullscreen for play/pause, previous/next, stop, back 10 s / forward 30 s, playback speed, subtitles (external file / track / delay / secondary), audio output, fullscreen toggle, playlist and settings.
+- Fixed (technical): the video surface is a libVLC HwndHost, which paints over any WPF element in the same window; the overlay bar is hosted in a separate top-level Popup so it actually floats above the video.
+- Fixed (technical): the context menu used to open inside the mouse hook and was immediately dismissed by the very same right-click ("click outside the menu"); it now opens one beat later, and uses the menu style that supports submenus (the global template has no `ItemsPresenter`).
+- Added `ExitFullscreen` / `SeekBack10` / `SeekForward30` strings in all 9 UI languages.
 
 ### 0.0.50 — code review: UI freezes and silent failures
 

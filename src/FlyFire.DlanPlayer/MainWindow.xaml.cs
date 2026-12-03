@@ -32,6 +32,14 @@ public partial class MainWindow : Window
     private bool isTrueFullscreen;
     private double pendingSeekSeconds = -1;
 
+    // 全屏浮层控制条：鼠标进入屏幕底部热区才浮出，离开热区并静置一段时间后收起
+    private DispatcherTimer? fullscreenBarTimer;
+    private DateTime lastFullscreenBarPoke = DateTime.MinValue;
+    private IntPtr fullscreenBarHandle = IntPtr.Zero;
+    private const double FullscreenBarHotZone = 130; // DIP，从窗口底边往上算
+    private const double FullscreenBarHeight = 66;   // DIP
+    private const int FullscreenBarHideDelayMs = 2200;
+
     // 无边框窗口最大化时默认铺满整屏（含任务栏），需拦截 WM_GETMINMAXINFO 把最大化范围限制在工作区
     private const int WM_GETMINMAXINFO = 0x0024;
 
@@ -39,6 +47,8 @@ public partial class MainWindow : Window
     // 系统不会为它合成 WM_LBUTTONDBLCLK，所以只能监听 WM_LBUTTONDOWN 自行判定双击。
     private const int WH_MOUSE_LL = 14;
     private const int WM_LBUTTONDOWN = 0x0201;
+    private const int WM_MOUSEMOVE = 0x0200;
+    private const int WM_RBUTTONUP = 0x0204;
 
     private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -80,6 +90,9 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
 
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(Point point);
@@ -352,6 +365,12 @@ public partial class MainWindow : Window
         // PlayPauseCommand / 恢复进度条，对已释放的控件与播放器操作
         singleClickTimer?.Stop();
         seekRestoreTimer?.Stop();
+        if (fullscreenBarTimer is not null)
+        {
+            fullscreenBarTimer.Stop();
+            fullscreenBarTimer.Tick -= FullscreenBarTimer_Tick;
+            fullscreenBarTimer = null;
+        }
         if (viewModel is not null)
         {
             viewModel.PropertyChanged -= ViewModel_PropertyChanged;
@@ -366,6 +385,28 @@ public partial class MainWindow : Window
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        if (nCode >= 0)
+        {
+            var msg = wParam.ToInt32();
+
+            // 全屏播放时鼠标移到屏幕底部 → 浮出控制条。
+            // 视频画面是 libVLC 的 HwndHost，WPF 的 MouseMove 在它上面收不全，
+            // 所以这一层只能继续借全局钩子；代价是只在「真全屏 + 前台是本窗口」时才算几何。
+            if (msg == WM_MOUSEMOVE)
+            {
+                if (isTrueFullscreen)
+                    HandleFullscreenBarPointer(lParam);
+                return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+            }
+
+            // 播放中在画面上按右键 → 弹播放菜单（与双击同样走钩子，绕开 HwndHost 吞消息）
+            if (msg == WM_RBUTTONUP)
+            {
+                HandleVideoRightClick(lParam);
+                return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+            }
+        }
+
         if (nCode >= 0 && wParam.ToInt32() == WM_LBUTTONDOWN)
         {
             try
@@ -407,6 +448,11 @@ public partial class MainWindow : Window
                 GetClassName(hitWnd, cls, cls.Capacity);
 
                 var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
+
+                // 浮层控制条是「压在画面上」的 WPF 元素，点它不该被当成点画面（否则暂停/继续）
+                if (IsPointInsideFullscreenBar(data.Pt.X, data.Pt.Y))
+                    return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+
                 var center = CenterArea.TransformToAncestor(this)
                     .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
                 var hitArea = center.Contains(local);
@@ -583,14 +629,15 @@ public partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.IsFullscreen))
         {
             var fullscreen = viewModel?.IsFullscreen == true;
+            // 进出全屏都先把浮层控制条收起来，交给鼠标热区重新触发
+            HideFullscreenBar();
             // 全屏时收起左右栏，让中间唯一的 VideoView 铺满窗口；退出后恢复 240 宽度
             LeftColumn.Width = new GridLength(fullscreen ? 0 : 240);
             RightColumn.Width = new GridLength(fullscreen ? 0 : 240);
 
             if (fullscreen)
             {
-                previousWindowState = WindowState;
-                previousWindowRect = new Rect(Left, Top, Width, Height);
+                previousWindowState = WindowState;                previousWindowRect = new Rect(Left, Top, Width, Height);
                 previousTopmost = Topmost;
 
                 var hwnd = WindowHandle;
@@ -691,7 +738,31 @@ public partial class MainWindow : Window
         if (sender is not Button btn || viewModel is null)
             return;
 
-        AudioMenu.Items.Clear();
+        try
+        {
+            BuildAudioMenu(AudioMenu.Items);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"构建音频输出菜单失败：{ex}");
+            AudioMenu.IsOpen = false;
+            StatusHint(viewModel.L("StatusMenuBuildFailed"));
+            return;
+        }
+
+        AudioMenu.PlacementTarget = btn;
+        AudioMenu.IsOpen = true;
+    }
+
+    /// <summary>
+    /// 音频输出菜单：控制条按钮与播放右键菜单共用同一套构建逻辑。
+    /// </summary>
+    private void BuildAudioMenu(ItemCollection target)
+    {
+        if (viewModel is null)
+            return;
+
+        target.Clear();
         // 内核已起时以 libVLC 的当前设备为准（可能已被自动回退）；未起播时显示上次保存的选择，
         // 否则重启后菜单会把「系统默认」勾上，与真实将要生效的设备不一致。
         var current = viewModel.PlaybackService.IsInitialized
@@ -710,12 +781,12 @@ public partial class MainWindow : Window
             viewModel.SetAudioDevice(null);
             StatusHint(viewModel.L("AudioSwitchedDefault"));
         };
-        AudioMenu.Items.Add(defaultItem);
+        target.Add(defaultItem);
 
         var devices = viewModel.PlaybackService.GetAudioDevices();
         if (devices.Count == 0)
         {
-            AudioMenu.Items.Add(new MenuItem
+            target.Add(new MenuItem
             {
                 Header = viewModel.L("NoAudioDevices"),
                 IsEnabled = false,
@@ -746,12 +817,9 @@ public partial class MainWindow : Window
                     viewModel.SetAudioDevice(device.DeviceIdentifier);
                     StatusHint(viewModel.L("AudioSwitchedTo", name));
                 };
-                AudioMenu.Items.Add(item);
+                target.Add(item);
             }
         }
-
-        AudioMenu.PlacementTarget = btn;
-        AudioMenu.IsOpen = true;
     }
 
     /// <summary>
@@ -767,7 +835,7 @@ public partial class MainWindow : Window
         // 弹个菜单失败绝不能连播放一起带走，所以整段兜住，只在状态栏提示。
         try
         {
-            BuildSubtitleMenu();
+            BuildSubtitleMenu(SubtitleMenu.Items);
         }
         catch (Exception ex)
         {
@@ -781,12 +849,12 @@ public partial class MainWindow : Window
         SubtitleMenu.IsOpen = true;
     }
 
-    private void BuildSubtitleMenu()
+    private void BuildSubtitleMenu(ItemCollection target)
     {
         if (viewModel is null)
             return;
 
-        SubtitleMenu.Items.Clear();
+        target.Clear();
         var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));
         var dim = new SolidColorBrush(Color.FromRgb(154, 154, 154));
 
@@ -795,9 +863,9 @@ public partial class MainWindow : Window
 
         var loadItem = new MenuItem { Header = viewModel.L("LoadSubtitle"), Foreground = normal };
         loadItem.Click += (_, _) => viewModel.LoadSubtitleFileCommand.Execute(null);
-        SubtitleMenu.Items.Add(loadItem);
+        target.Add(loadItem);
 
-        SubtitleMenu.Items.Add(Divider());
+        target.Add(Divider());
 
         // 字幕轨：Id<0 为关闭，其余为内嵌轨或运行中加载的外挂轨
         var current = viewModel.PlaybackService.SubtitleTrack;
@@ -815,7 +883,7 @@ public partial class MainWindow : Window
             trackItem.Click += (_, _) => viewModel.SetSubtitleTrackCommand.Execute(id);
             trackRoot.Items.Add(trackItem);
         }
-        SubtitleMenu.Items.Add(trackRoot);
+        target.Add(trackRoot);
 
         // 延迟微调：字幕对不上口型时按 0.5 秒步进调
         var delaySeconds = viewModel.PlaybackService.SubtitleDelayMs / 1000.0;
@@ -831,9 +899,9 @@ public partial class MainWindow : Window
         delayRoot.Items.Add(later);
         delayRoot.Items.Add(Divider());
         delayRoot.Items.Add(reset);
-        SubtitleMenu.Items.Add(delayRoot);
+        target.Add(delayRoot);
 
-        SubtitleMenu.Items.Add(Divider());
+        target.Add(Divider());
 
         // 第二条字幕：独立叠加层，可与主字幕同时显示（双语对照）
         var dualRoot = new MenuItem { Header = viewModel.L("SecondarySubtitleLabel"), Foreground = normal };
@@ -864,7 +932,317 @@ public partial class MainWindow : Window
         if (viewModel.HasSecondarySubtitle)
             dualRoot.Items.Add(new MenuItem { Header = viewModel.SecondarySubtitleName, IsEnabled = false, Foreground = dim });
 
-        SubtitleMenu.Items.Add(dualRoot);
+        target.Add(dualRoot);
+    }
+
+    // ===== 全屏浮层控制条：鼠标贴到屏幕底部才浮出，离开后自动收起 =====
+
+    private void FullscreenBar_MouseEnter(object sender, MouseEventArgs e) => ShowFullscreenBar();
+
+    /// <summary>
+    /// 全局钩子里的鼠标移动。只在「真全屏 + 前台是本窗口 + 落在底部热区」时才干活，
+    /// 其余情况立刻返回：这是 WH_MOUSE_LL 回调，多做一次布局变换，全系统鼠标都会跟着钝。
+    /// </summary>
+    private void HandleFullscreenBarPointer(IntPtr lParam)
+    {
+        if (!isTrueFullscreen || !IsForegroundOurs())
+            return;
+
+        var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+        var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
+        if (local.X < -1 || local.X > ActualWidth + 1)
+            return;
+        if (local.Y < ActualHeight - FullscreenBarHotZone || local.Y > ActualHeight + 2)
+            return;
+
+        ShowFullscreenBar();
+    }
+
+    private void ShowFullscreenBar()
+    {
+        if (!isTrueFullscreen)
+            return;
+
+        // 视频画面是 HwndHost，同窗口里的 WPF 元素会被整块盖住，所以控制条放在 Popup 里，
+        // 用「相对视频区」的定位贴住底边——全屏时视频区就是整块屏幕。
+        if (!FullscreenBarPopup.IsOpen)
+        {
+            var width = Math.Max(320, CenterArea.ActualWidth);
+            var top = Math.Max(0, CenterArea.ActualHeight - FullscreenBarHeight);
+            FullscreenBarPopup.PlacementTarget = CenterArea;
+            FullscreenBarPopup.Placement = PlacementMode.Relative;
+            FullscreenBarPopup.Width = width;
+            FullscreenBarPopup.Height = FullscreenBarHeight;
+            FullscreenBarPopup.HorizontalOffset = 0;
+            FullscreenBarPopup.VerticalOffset = top;
+            FullscreenBarPopup.IsOpen = true;
+            fullscreenBarHandle = IntPtr.Zero;
+       }
+
+        // 鼠标在热区里连续移动时每帧都会进来，限一下频率，避免一直重置计时器
+        var now = DateTime.UtcNow;
+        if (fullscreenBarTimer is { IsEnabled: true } &&
+            (now - lastFullscreenBarPoke).TotalMilliseconds < 120)
+            return;
+        lastFullscreenBarPoke = now;
+
+        if (fullscreenBarTimer is null)
+        {
+            fullscreenBarTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(FullscreenBarHideDelayMs)
+            };
+            fullscreenBarTimer.Tick += FullscreenBarTimer_Tick;
+        }
+        fullscreenBarTimer.Stop();
+        fullscreenBarTimer.Start();
+    }
+
+    private void FullscreenBarTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!isTrueFullscreen || !IsForegroundOurs())
+        {
+            HideFullscreenBar();
+            return;
+        }
+
+        // 光标还在底部热区（含控制条本身）就继续显示；离开后这一轮不再续期，直接收起
+        if (GetCursorPos(out var cursor))
+        {
+            var local = PointFromScreen(new System.Windows.Point(cursor.X, cursor.Y));
+            var inZone = local.X >= -1 && local.X <= ActualWidth + 1 &&
+                         local.Y >= ActualHeight - FullscreenBarHotZone && local.Y <= ActualHeight + 2;
+            if (inZone)
+            {
+                fullscreenBarTimer?.Start();
+                return;
+            }
+        }
+
+        HideFullscreenBar();
+    }
+
+    private void HideFullscreenBar()
+    {
+        fullscreenBarTimer?.Stop();
+        if (FullscreenBarPopup.IsOpen)
+        {
+            FullscreenBarPopup.IsOpen = false;
+            fullscreenBarHandle = IntPtr.Zero;
+        }
+    }
+
+    /// <summary>前台窗口是不是「我们」——主窗口或浮层控制条自己（Popup 是独立顶层窗口）。</summary>
+    private bool IsForegroundOurs()
+    {
+        var foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero)
+            return false;
+        if (foreground == mainWindowHandle)
+            return true;
+        return foreground == GetFullscreenBarHandle();
+    }
+
+    private IntPtr GetFullscreenBarHandle()
+    {
+        if (fullscreenBarHandle == IntPtr.Zero && FullscreenBarPopup.IsOpen &&
+            PresentationSource.FromVisual(FullscreenBar) is HwndSource source)
+            fullscreenBarHandle = source.Handle;
+        return fullscreenBarHandle;
+    }
+
+    /// <summary>点击/右键是否落在浮层控制条上（屏幕物理像素）——落在上面就不该当成点画面。</summary>
+    private bool IsPointInsideFullscreenBar(int screenX, int screenY)
+    {
+        if (!FullscreenBarPopup.IsOpen || FullscreenBar.ActualWidth <= 0 || FullscreenBar.ActualHeight <= 0)
+            return false;
+
+        try
+        {
+            var origin = FullscreenBar.PointToScreen(new System.Windows.Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var rect = new Rect(origin.X, origin.Y,
+                FullscreenBar.ActualWidth * dpi.DpiScaleX,
+                FullscreenBar.ActualHeight * dpi.DpiScaleY);
+            return rect.Contains(screenX, screenY);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    // ===== 播放右键菜单 =====
+
+    /// <summary>
+    /// 右键判定与双击同一套几何闸：libVLC 的 HwndHost 会吞掉原生右键消息，
+    /// 只能从全局钩子补回来；同时必须排除设置/关于等本进程的其他窗口。
+    /// </summary>
+    private void HandleVideoRightClick(IntPtr lParam)
+    {
+        if (viewModel?.Scene is not (AppScene.Playing or AppScene.Fullscreen))
+            return;
+
+        try
+        {
+            if (!IsForegroundOurs())
+                return;
+
+            var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+            if (IsPointInsideFullscreenBar(data.Pt.X, data.Pt.Y))
+                return;
+
+            var hitWnd = WindowFromPoint(new Point(data.Pt.X, data.Pt.Y));
+            GetWindowThreadProcessId(hitWnd, out var hitPid);
+            if (hitPid != (uint)Environment.ProcessId)
+                return;
+
+            var rootWnd = GetAncestor(hitWnd, GA_ROOT);
+            var ownerWnd = GetAncestor(hitWnd, GA_ROOTOWNER);
+            var isMainWindowHit =
+                (rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle) ||
+                (ownerWnd != IntPtr.Zero && ownerWnd == mainWindowHandle);
+            if (!isMainWindowHit)
+                return;
+
+            var cls = new StringBuilder(256);
+            GetClassName(hitWnd, cls, cls.Capacity);
+            var clsText = cls.ToString();
+            var isVideoSurface =
+                clsText.StartsWith("VLC video", StringComparison.OrdinalIgnoreCase) ||
+                clsText.StartsWith("Static", StringComparison.OrdinalIgnoreCase);
+
+            var videoRect = GetVideoSurfacePhysicalRect(mainWindowHandle);
+            var inVideoRect = videoRect is { } vr && vr.Contains(data.Pt.X, data.Pt.Y);
+
+            var local = PointFromScreen(new System.Windows.Point(data.Pt.X, data.Pt.Y));
+            var center = CenterArea.TransformToAncestor(this)
+                .TransformBounds(new Rect(0, 0, CenterArea.ActualWidth, CenterArea.ActualHeight));
+
+            if (!(isVideoSurface || inVideoRect || center.Contains(local)))
+                return;
+
+            // 不能在钩子里立刻弹：这次右键消息随后还会被投递给窗口，
+            // WPF 的 ContextMenu 会把它当成「点到菜单外面」，刚弹出就被关掉。
+            // 延后一拍等消息走完再开。
+            var openTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            openTimer.Tick += (_, _) =>
+            {
+                openTimer.Stop();
+                ShowPlaybackMenu();
+            };
+            openTimer.Start();
+        }
+        catch (Exception ex)
+        {
+            LogDoubleClick($"RCLICK-ERROR {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void ShowPlaybackMenu()
+    {
+        if (viewModel is null)
+            return;
+
+        var vm = viewModel;
+        var normal = new SolidColorBrush(Color.FromRgb(200, 200, 200));
+        var dim = new SolidColorBrush(Color.FromRgb(154, 154, 154));
+
+        // 禁用占位行代替 Separator：全局 MenuItem 样式套到 Separator 上会抛类型不匹配异常
+        static MenuItem Divider() => new() { IsEnabled = false, Height = 1, Margin = new Thickness(6, 3, 6, 3) };
+
+        try
+        {
+            var menu = new ContextMenu
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0x22, 0x22, 0x22)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x3C, 0x3C, 0x3C)),
+                Placement = PlacementMode.MousePoint,
+                PlacementTarget = CenterArea,
+                HasDropShadow = false,
+                MinWidth = 190
+            };
+
+            // 全局 MenuItem 模板没有 ItemsPresenter（二级菜单渲染不出来），
+            // 带子菜单的播放菜单必须换用支持子级的样式。
+            if (TryFindResource("DarkSubmenuItem") is Style submenuItemStyle)
+                menu.ItemContainerStyle = submenuItemStyle;
+
+            MenuItem Item(string header, Action action)
+            {
+                var item = new MenuItem { Header = header, Foreground = normal };
+                item.Click += (_, _) => action();
+                return item;
+            }
+
+            menu.Items.Add(Item(vm.L("PlayPause"), () => vm.PlayPauseCommand.Execute(null)));
+            menu.Items.Add(Item(vm.L("Prev"), () => vm.PreviousCommand.Execute(null)));
+            menu.Items.Add(Item(vm.L("Next"), () => vm.NextCommand.Execute(null)));
+            menu.Items.Add(Item(vm.L("Stop"), () => vm.StopCommand.Execute(null)));
+            menu.Items.Add(Divider());
+
+            void SeekBy(double delta)
+            {
+                var max = Math.Max(0, vm.SeekMaximum);
+                var target = Math.Clamp(vm.TimeSeconds + delta, 0, max);
+                vm.SeekCommand.Execute(target);
+            }
+
+            var back = Item(vm.L("SeekBack10"), () => SeekBy(-10));
+            var forward = Item(vm.L("SeekForward30"), () => SeekBy(30));
+            // 还没读到时长的媒体不让点，避免 Seek 到 0 之外
+            if (vm.LengthSeconds <= 0)
+            {
+                back.IsEnabled = false;
+                forward.IsEnabled = false;
+                back.Foreground = dim;
+                forward.Foreground = dim;
+            }
+            menu.Items.Add(back);
+            menu.Items.Add(forward);
+
+            // 倍速：与工具栏「倍速」按钮同一组值，勾选当前速率
+            var rateRoot = new MenuItem { Header = vm.L("Rate"), Foreground = normal };
+            foreach (var (label, value) in new (string, float)[]
+                     { ("0.5×", 0.5f), ("0.75×", 0.75f), ("1.0×", 1f), ("1.25×", 1.25f), ("1.5×", 1.5f), ("2.0×", 2f) })
+            {
+                var rate = value;
+                var rateItem = new MenuItem
+                {
+                    Header = label,
+                    IsCheckable = true,
+                    IsChecked = Math.Abs(vm.PlaybackRate - rate) < 0.001f,
+                    Foreground = normal
+                };
+                rateItem.Click += (_, _) => vm.SetRateCommand.Execute(rate);
+                rateRoot.Items.Add(rateItem);
+            }
+            menu.Items.Add(rateRoot);
+
+            // 字幕 / 音频输出：复用控制条按钮的那两套构建逻辑，保证内容与勾选状态一致
+            var subtitleRoot = new MenuItem { Header = vm.L("SubtitleMenu"), Foreground = normal };
+            BuildSubtitleMenu(subtitleRoot.Items);
+            menu.Items.Add(subtitleRoot);
+
+            var audioRoot = new MenuItem { Header = vm.L("AudioOutput"), Foreground = normal };
+            BuildAudioMenu(audioRoot.Items);
+            menu.Items.Add(audioRoot);
+
+            menu.Items.Add(Divider());
+
+            var isFull = vm.IsFullscreen;
+            menu.Items.Add(Item(vm.L(isFull ? "ExitFullscreen" : "Fullscreen"),
+                () => vm.ToggleFullscreenCommand.Execute(null)));
+            menu.Items.Add(Item(vm.L("Playlist"), () => vm.ToggleQueueCommand.Execute(null)));
+            menu.Items.Add(Item(vm.L("Settings"), () => vm.OpenSettingsCommand.Execute(null)));
+
+            menu.IsOpen = true;
+       }
+        catch (Exception ex)
+        {
+            AppLog.Write($"构建播放右键菜单失败：{ex}");
+            StatusHint(vm.L("StatusMenuBuildFailed"));
+        }
     }
 
     private void StatusHint(string text)
@@ -1095,13 +1473,15 @@ public partial class MainWindow : Window
     {
         if (e.ChangedButton != MouseButton.Left)
             return;
+        if (sender is not Slider slider)
+            return;
 
         seeking = true;
         // IsMoveToPointEnabled 的类处理器已把 Value 设为点击位置，直接读取作为目标；
         // 拇指拖动路径则由 ValueChanged 持续更新，两者殊途同归。
-        var max = Math.Max(0, SeekSlider.Maximum);
-        pendingSeekSeconds = double.IsNaN(SeekSlider.Value) || double.IsInfinity(SeekSlider.Value)
-            ? -1 : Math.Clamp(SeekSlider.Value, 0, max);
+        var max = Math.Max(0, slider.Maximum);
+        pendingSeekSeconds = double.IsNaN(slider.Value) || double.IsInfinity(slider.Value)
+            ? -1 : Math.Clamp(slider.Value, 0, max);
         if (viewModel is not null)
             viewModel.IsSeeking = true;
     }
@@ -1134,18 +1514,20 @@ public partial class MainWindow : Window
     private void SeekSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         // 拖动过程中只记录目标位置，松开后只 Seek 一次，避免频繁 Seek 与回调重入导致崩溃
-        if (!seeking || double.IsNaN(SeekSlider.Value) || double.IsInfinity(SeekSlider.Value))
+        if (!seeking || sender is not Slider slider)
             return;
-        var max = Math.Max(0, SeekSlider.Maximum);
-        pendingSeekSeconds = Math.Clamp(SeekSlider.Value, 0, max);
+        if (double.IsNaN(slider.Value) || double.IsInfinity(slider.Value))
+            return;
+        var max = Math.Max(0, slider.Maximum);
+        pendingSeekSeconds = Math.Clamp(slider.Value, 0, max);
     }
 
     private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (viewModel is null)
+        if (viewModel is null || sender is not Slider slider)
             return;
 
-        var value = (int)Math.Round(VolumeSlider.Value);
+        var value = (int)Math.Round(slider.Value);
         if (value != viewModel.Volume)
             viewModel.VolumeCommand.Execute((double)value);
     }

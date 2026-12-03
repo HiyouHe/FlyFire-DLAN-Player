@@ -392,6 +392,86 @@
                             <DropShadowEffect Color="Black" BlurRadius="8" ShadowDepth="1" Opacity="0.9"/>
                         </TextBlock.Effect>
                     </TextBlock>
+
+                    <!-- 全屏浮层控制条：默认隐藏，鼠标移到屏幕底部热区才浮出（见 MainWindow 的 WH_MOUSE_LL 钩子）。
+                         必须放在 Popup 里：视频画面是 libVLC 的 HwndHost，同窗口内的 WPF 元素会被它整块盖住，
+                         只有独立顶层窗口（Popup）才能真正浮在画面上。 -->
+                    <Popup x:Name="FullscreenBarPopup" Placement="Absolute" StaysOpen="True"
+                           AllowsTransparency="True" PopupAnimation="None" Focusable="False">
+                    <Border x:Name="FullscreenBar"
+                            Background="#EB141414"
+                            BorderBrush="#33FFFFFF" BorderThickness="0,1,0,0"
+                            Padding="18,8" Margin="0"
+                            MouseEnter="FullscreenBar_MouseEnter">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Style="{StaticResource PlaybackControlButton}" Command="{Binding PreviousCommand}"
+                                        ToolTip="{DynamicResource Prev}">
+                                    <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource AccentBrush}"
+                                          Data="M14,4 L14,16 L6,10 Z M3,4 L5,4 L5,16 L3,16 Z"/>
+                                </Button>
+                                <Button Command="{Binding PlayPauseCommand}" ToolTip="{DynamicResource PlayPause}" Margin="6,0,0,0">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource PlaybackControlButton}"/>
+                                    </Button.Style>
+                                    <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource AccentBrush}">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Data" Value="M5,3 L5,17 L17,10 Z"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <Setter Property="Data" Value="M4,3 L8,3 L8,17 L4,17 Z M12,3 L16,3 L16,17 L12,17 Z"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Button>
+                                <Button Style="{StaticResource PlaybackControlButton}" Command="{Binding StopCommand}"
+                                        ToolTip="{DynamicResource Stop}" Margin="6,0,0,0">
+                                    <Path Width="15" Height="15" Stretch="Uniform" Fill="{DynamicResource AccentBrush}"
+                                          Data="M4,4 L16,4 L16,16 L4,16 Z"/>
+                                </Button>
+                                <Button Style="{StaticResource PlaybackControlButton}" Command="{Binding NextCommand}"
+                                        ToolTip="{DynamicResource Next}" Margin="6,0,0,0">
+                                    <Path Width="16" Height="16" Stretch="Uniform" Fill="{DynamicResource AccentBrush}"
+                                          Data="M6,4 L6,16 L14,10 Z M15,4 L17,4 L17,16 L15,16 Z"/>
+                                </Button>
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding TimeText}" Margin="14,0,10,0"
+                                       VerticalAlignment="Center" Foreground="#FFFFFF"/>
+                            <Slider Grid.Column="2" x:Name="FullscreenSeekSlider" Style="{StaticResource AccentSlider}"
+                                    IsMoveToPointEnabled="True" VerticalAlignment="Center"
+                                    Minimum="0" Maximum="{Binding SeekMaximum}"
+                                    Value="{Binding TimeSeconds, Mode=OneWay}"
+                                    PreviewMouseDown="SeekSlider_PreviewMouseDown"
+                                    PreviewMouseUp="SeekSlider_PreviewMouseUp"
+                                    ValueChanged="SeekSlider_ValueChanged"/>
+                            <TextBlock Grid.Column="3" Text="{Binding LengthText}" Margin="10,0,14,0"
+                                       VerticalAlignment="Center" Foreground="#B9B9B9"/>
+                            <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="{DynamicResource Volume}" Margin="0,0,6,0" VerticalAlignment="Center"
+                                           Foreground="#B9B9B9"/>
+                                <Slider x:Name="FullscreenVolumeSlider" Style="{StaticResource AccentSlider}"
+                                        Width="84" Minimum="0" Maximum="100" VerticalAlignment="Center"
+                                        Value="{Binding Volume, Mode=OneWay}"
+                                        ValueChanged="VolumeSlider_ValueChanged"/>
+                                <Button Style="{StaticResource ChipButton}" Content="{DynamicResource SubtitleMenu}"
+                                        Margin="14,0,0,0" Click="SubtitleButton_Click"
+                                        ToolTip="{DynamicResource SubtitleMenu}"/>
+                                <Button Style="{StaticResource AccentChipButton}" Content="{DynamicResource ExitFullscreen}"
+                                        Margin="8,0,0,0" Command="{Binding ToggleFullscreenCommand}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    </Popup>
                 </Grid>
 
             </Grid>
