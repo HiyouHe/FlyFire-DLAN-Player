@@ -91,8 +91,12 @@ Write-Log "当前项目版本：$version"
 # ---------------------------------------------------------------------------
 # 3. 比对线上 Release
 # ---------------------------------------------------------------------------
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 $json = & $gh release list --repo $repoSlug --limit 100 --json tagName 2>&1
-if ($LASTEXITCODE -ne 0) { Fail "查询 GitHub Release 失败：$json" }
+$listCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($listCode -ne 0) { Fail "查询 GitHub Release 失败：$json" }
 
 $tags = @()
 if ($json) { $tags = ($json | ConvertFrom-Json) | ForEach-Object { $_.tagName } }
@@ -132,8 +136,13 @@ $branch = (git rev-parse --abbrev-ref HEAD).Trim()
 $pushed = $false
 for ($i = 1; $i -le 3; $i++) {
     Write-Log "推送 $branch 到 origin（第 $i 次）"
+    # 原生命令的 stderr 在 $ErrorActionPreference='Stop' 下会变成终止性错误，这里临时放开
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     git push origin "HEAD:$branch" 2>&1 | ForEach-Object { Write-Log $_ }
-    if ($LASTEXITCODE -eq 0) { $pushed = $true; break }
+    $pushCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($pushCode -eq 0) { $pushed = $true; break }
     Start-Sleep -Seconds 20
 }
 if (-not $pushed) { Fail '推送失败：github.com 无法连通。请检查 hosts 里的 github.com 是否仍指向可用 IP。' }
@@ -143,8 +152,12 @@ if (-not $pushed) { Fail '推送失败：github.com 无法连通。请检查 hos
 # ---------------------------------------------------------------------------
 Write-Log '开始构建安装包…'
 $builder = Join-Path $repo 'installer\build-installer.ps1'
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & $builder -Version $version 2>&1 | ForEach-Object { Write-Log $_ }
-if ($LASTEXITCODE -ne 0) { Fail "安装包构建失败（退出码 $LASTEXITCODE）。" }
+$buildCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($buildCode -ne 0) { Fail "安装包构建失败（退出码 $buildCode）。" }
 
 $setup = Join-Path $distDir "FlyFireDLANPlayer-$version-setup.exe"
 if (-not (Test-Path -LiteralPath $setup)) { Fail "未生成安装包：$setup" }
@@ -186,8 +199,12 @@ $notesFile = Join-Path $distDir "release-notes-$version.md"
 Set-Content -LiteralPath $notesFile -Value $notes -Encoding UTF8 -NoNewline
 
 Write-Log "创建 Release v$version …"
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 & $gh release create "v$version" $setup --repo $repoSlug --title "$version" --notes-file $notesFile 2>&1 | ForEach-Object { Write-Log $_ }
-if ($LASTEXITCODE -ne 0) { Fail "创建 Release 失败（退出码 $LASTEXITCODE）。安装包已在 $setup，可手工补发。" }
+$relCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($relCode -ne 0) { Fail "创建 Release 失败（退出码 $relCode）。安装包已在 $setup，可手工补发。" }
 
 Write-Log "发布完成：https://github.com/$repoSlug/releases/tag/v$version"
 
