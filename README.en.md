@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.46** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.47** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -54,7 +54,7 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 ### File associations
 
 - 42 extensions are declared (video and audio). On startup the app registers itself as an "Open with" candidate without touching your current defaults
-- **"Set as default player" really takes over**: it writes `HKCU\Software\Classes\.<ext>` (backing up the previous owner), deletes `FileExts\.<ext>\UserChoice` entries pointing elsewhere, and registers `RegisteredApplications` + `Capabilities` so the app appears under "Default apps → Set defaults by app"
+- **"Set as default player" never writes your effective default**: on Windows 10/11 that value lives in `FileExts\.<ext>\UserChoice` (plus `UserChoiceLatest` on 11 24H2) and is protected by a system hash no third-party app can produce. Instead the app writes the fallback `HKCU\Software\Classes\.<ext>` value (previous owner backed up), registers `RegisteredApplications` + `Capabilities`, refreshes the icon cache, and opens `ms-settings:defaultapps?registeredAppUser=FlyFire DLAN Player` so you pick this player per format once
 - The installer offers a **checked-by-default file-association task** and runs `FlyFireDLANPlayer.exe --register-defaults` silently after installation; the uninstaller cleans up every value it wrote
 
 ### Interface
@@ -67,6 +67,14 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 
 ## Changelog
 
+### 0.0.47 — stop forcing defaults, guide honestly instead
+
+- **Fixed (destructive)**: the 0.0.45–0.0.46 "real takeover" deleted `FileExts\.<ext>\UserChoice` entries pointing at other players. Windows immediately regenerates it from its built-in recommendations (plus a hash-verified `UserChoiceLatest` on 11 24H2), so formats that *had* been pointing at this player got locked back to **Media Player** — the symptom being "`.mp4` shows the FlyFire icon but `.mkv` reverted". `UserChoice`/`UserChoiceLatest` are no longer touched at all
+- **Changed**: `TakeOverAll()` now only does three safe things — write the fallback `HKCU\Software\Classes\.<ext>` value (previous owner backed up) → register `RegisteredApplications` + `Capabilities` → `SHChangeNotify` to refresh the icon cache → open `ms-settings:defaultapps?registeredAppUser=FlyFire DLAN Player`
+- **Changed**: the status bar reports the real "x/42 effective" count and tells you to pick this player per format, instead of claiming success while double-click still opens something else
+- **Changed**: `--register-defaults` exits 0 whenever the registry writes succeeded (a fresh install often shows 0 effective, which is not a failure) and logs "wrote default candidates: N effective"
+- **Why the app cannot do it**: on Windows 10/11 the effective default is held by `UserChoice`/`UserChoiceLatest` with a system hash (unknown salt), so third parties can neither write nor forge it; `IApplicationAssociationRegistration.SetAppAsDefault` crashed with `0xC0000005` on our test machine. The only Microsoft-supported path is one click in the Settings page
+
 ### 0.0.46 — single instance, double-click always plays
 
 - **Fixed**: with the app already running, double-clicking another video spawned a **second process**. Both instances validate/unpack `runtime\libvlc` ("wipe the folder, then extract"), so the newer one deleted the `libvlc.dll` the other was using — the new window showed no playback and the playing one crashed. Now the first process owns a named mutex and listens on a named pipe; later launches forward the file path and exit (if forwarding fails, the app falls back to an independent launch instead of locking the user out)
@@ -76,7 +84,7 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 ### 0.0.45 — black-screen/crash fix and real default-association takeover
 
 - **Fixed (critical, introduced in 0.0.41 and present through 0.0.44)**: video loaded, duration was readable and the state said "playing", but the picture stayed black/white, time stuck at 00:00, and pause/seek froze. Root cause: `PlaybackService.BuildCore` called `ApplyAudioDevice` → `SetOutputDevice` **synchronously inside the `Playing` event callback**; `libvlc_audio_output_device_set` waits for the audio-output thread, which was waiting for that very callback → **deadlock**. Because the code sent an empty device id when the user had never picked one, every user hit it with every file. Now the device is applied only when the user actually chose one, always on the thread pool, delayed 200 ms, with double validation of kernel generation and instance
-- **Fixed**: default association went from "write the fallback value and open the Windows settings page" to a real takeover (write `Classes\.ext`, delete foreign `UserChoice`, register `RegisteredApplications` + `Capabilities`)
+- **Fixed**: default association writes `Classes\.ext`, deletes foreign `UserChoice` and registers `RegisteredApplications` + `Capabilities` (**the deletion part proved harmful and was reverted in 0.0.47**)
 - **Added**: installer file-association task (checked by default) invoking `--register-defaults`
 - **Extended**: supported extensions 31 → 42 (`.m4v .qt .mpe .m1v .m2v .mp2v .3g2 .mxf .wtv .dvr-ms .amv`)
 

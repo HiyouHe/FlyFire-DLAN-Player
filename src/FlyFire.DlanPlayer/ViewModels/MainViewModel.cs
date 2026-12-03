@@ -1867,12 +1867,14 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        // 以注册表真实状态为准：Win10/11 上 UserChoice 抢不过来，程序只能写 Classes 的兜底值，
-        // 所以这里回显"实际生效几个格式 + 去系统页面里接着选"，不做"提示成功但没生效"的假象。
+        // 以注册表真实状态为准：Win10/11 的 effective 默认由 UserChoice/UserChoiceLatest 决定，
+        // 程序既写不了也伪造不了，所以这里回显"实际生效几个格式"，并在系统页面已打开时
+        // 明确告诉用户去点「设为默认值」，不做"提示成功但没生效"的假象。
         RefreshAssociationState();
+        var opened = fileAssociationService.OpenedSystemSettings;
         StatusText = AssociatedExtensionCount switch
         {
-            0 when fileAssociationService.OpenedSystemSettings => L("StatusAssocSystemPage"),
+            _ when opened => L("StatusAssocSystemPage", AssociatedExtensionCount, AssociationExtensionTotal),
             0 => L("StatusAssocDefaultOn"),
             var n when n >= AssociationExtensionTotal => L("StatusAssocDefaultOn"),
             var n => L("StatusAssocPartial", n, AssociationExtensionTotal)

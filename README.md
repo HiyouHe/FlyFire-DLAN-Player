@@ -4,7 +4,7 @@
 
 Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 
-- 版本：**0.0.46**（未经许可不得升级到 1.0.0）
+- 版本：**0.0.47**（未经许可不得升级到 1.0.0）
 - 许可证：**GPLv3**（见 `LICENSE`）
 - 技术栈：.NET 10 / WPF / C#，MVVM + DI，LibVLCSharp 绑定 libVLC 运行时
 
@@ -55,6 +55,14 @@ Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 - **15 色主题**：工具栏右侧「◉ 主题」菜单即时切换全界面强调色（含所有按钮/图标/选中态），自动保存；设置页「外观」也可选
 - **9 种界面语言**：简中/英/德/法/西/阿/日/韩/繁中，默认「跟随系统」按区域语言自动匹配，设置页「外观」可切换；阿拉伯文启用从右到左布局
 
+### 0.0.47 新增（停止直改默认，改为如实引导 + 不再删 UserChoice）
+
+- 修复（**破坏性**）：0.0.45–0.0.46 的「真正接管」会删掉指向别的播放器的 `FileExts\.ext\UserChoice`。Windows 会立刻按内置推荐重新生成它（Win11 24H2 还多一份带校验 Hash 的 `UserChoiceLatest`），结果是**原本指向本播放器的格式反而被锁回「媒体播放器」**——表现就是「`.mp4` 是飞火图标，`.mkv` 变回系统图标」。现在彻底不碰 `UserChoice`/`UserChoiceLatest`
+- 变更：`TakeOverAll()` 只做三件安全的事——写 `HKCU\Software\Classes\.ext` 默认值（原值备份，撤销时还原）→ 登记 `RegisteredApplications` + `Capabilities` → `SHChangeNotify` 刷新图标缓存 → 打开 `ms-settings:defaultapps?registeredAppUser=FlyFire DLAN Player` 直达本程序页
+- 变更：状态栏如实回显「当前 x/42 已生效」，并明确提示「在列表里把要用的格式逐条选成本播放器」，不再出现「提示成功但双击还是别的播放器」
+- 变更：`--register-defaults` 只要注册表写入成功即返回 0（刚装好时生效数常为 0，不是失败），日志改为「写入默认关联候选：当前实际生效 N 个扩展名」
+- 说明（为什么程序改不了默认）：Win10/11 的生效值由 `UserChoice`（内含系统校验 Hash，掺了不可知盐值）与 `UserChoiceLatest` 决定，第三方程序写不了、伪造不出来；`IApplicationAssociationRegistration.SetAppAsDefault` 在本机直接 `0xC0000005` 崩溃。唯一被微软支持的通路就是用户在系统页面点一次
+
 ### 0.0.46 新增（单实例：双击必定自动开播）
 
 - 修复：程序已经在运行时，双击另一个视频会**再起一个进程**——两个实例启动时都要校验/解压 `runtime\libvlc`（先清空再解压），互相删对方的 `libvlc.dll`，结果新窗口不播放、正在播的那个还会崩。现在第一个进程持有命名互斥体并监听命名管道，后启动的实例只把文件路径转交过去、随后自己退出（转交超时/管道不可用才退回多开，不把用户堵在门外）
@@ -64,10 +72,10 @@ Windows 桌面端「局域网共享浏览 + 本地播放」双模播放器。
 ### 0.0.45 新增（播放黑屏/卡死修复 + 默认关联接管）
 
 - 修复（**致命，0.0.41 引入、0.0.42–0.0.44 一直存在**）：视频能读到时长、状态显示"正在播放"，但画面全黑/全白、时间永远 00:00，之后暂停拖动全卡死。根因是 `PlaybackService.BuildCore` 在 `mediaPlayer.Playing` 事件回调里**同步**调用 `ApplyAudioDevice` → `SetOutputDevice`，而 libVLC 的 `libvlc_audio_output_device_set` 要等音频输出线程，该线程此刻正等事件回调返回 → **死锁**。用户没选过音频设备时传 `""`，于是每个用户、每个文件都会踩。现改为：只有用户真的指定过设备才下发，且一律在 `Task.Run` 里延后 200ms、带内核代次与实例双重校验执行；`SetAudioDevice` 同样改为异步、120ms 延后下发；`StartMedia` 里原来的同步调用已删除
-- 修复：默认关联从"写类默认值 + 打开系统设置页让用户自己点"改为**真正接管**。Win10/11 生效的是 `FileExts\.ext\UserChoice`（带哈希，程序写不了但能删），因此 `TakeOverAll()` 依次：写 `HKCU\Software\Classes\.ext` 默认值（原默认程序记入备份）→ 删除指向别的程序的 `UserChoice` → 登记 `RegisteredApplications` + `Capabilities`，让本程序出现在「默认应用 → 按应用设置默认值」里
+- 修复：默认关联改为写类默认值 + 删除指向别的程序的 `UserChoice` + 登记 `Capabilities`（**该删除策略在 0.0.47 被证明有害并已撤销**，见上）
 - 新增：安装向导「文件关联」任务（默认勾选），安装完成后调用 `FlyFireDLANPlayer.exe --register-defaults` 静默完成接管（该开关只写注册表，不弹主窗口）
 - 扩充：扩展名清单由 31 个增至 42 个（`.m4v .qt .mpe .m1v .m2v .mp2v .3g2 .mxf .wtv .dvr-ms .amv`），卸载脚本清单同步
-- 实测：`--register-defaults` 本机接管 **42/42**；双击 `test-h264.mp4`（走 shell 默认关联）直接由本播放器打开并正常出画面（进度 00:07/00:08）
+- 实测（当时口径）：`--register-defaults` 报"已接管 42/42"，但关掉进程后系统重新生成 `UserChoice`，真实生效数会掉回去——正是 0.0.47 修的问题
 
 ### 0.0.44 新增（0.0.43 四次审查修复）
 

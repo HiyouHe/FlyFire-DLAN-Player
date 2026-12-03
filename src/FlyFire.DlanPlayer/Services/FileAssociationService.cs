@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using Microsoft.Win32;
 
@@ -65,8 +66,8 @@ public sealed class FileAssociationService : IFileAssociationService
 
     /// <summary>
     /// 统计真正生效的默认程序里有多少个指向本播放器。
-    /// 只读 UserChoice 会得到一个恒为 0 的结果（系统不让程序写），
-    /// 所以 31 个格式全中只作为"全部接管"的加分描述，界面按 x/31 回显。
+    /// Win10 起实际生效值由 Explorer\FileExts\.ext\UserChoice（+ Win11 24H2 的 UserChoiceLatest）
+    /// 决定，程序写不了也伪造不了，所以这里按"真实生效数/总数"回显，不做"全部接管"的假象。
     /// 注意：这里只提供计数，不要再额外暴露 bool 形式的"是否默认"，
     /// Win10/11 上它必然是"部分生效"，会误导调用方。
     /// </summary>
@@ -90,17 +91,24 @@ public sealed class FileAssociationService : IFileAssociationService
 
     /// <summary>
     /// 读取某个扩展名「真正生效」的默认程序。
-    /// Win10 起实际由 Explorer\FileExts\.ext\UserChoice 决定（带哈希校验，程序无法伪造），
-    /// HKCU\Software\Classes\.ext 的默认值只是兜底。以前只读后者，导致
-    /// 明明没生效却显示"已设为默认"、设置也不起作用。
+    /// Win10 起实际由 Explorer\FileExts\.ext\UserChoice 决定（带哈希校验，程序无法伪造）；
+    /// Win11 24H2 又多了一份 UserChoiceLatest（ProgId 放在同名子键的默认值里）——
+    /// 只读 UserChoice 会漏掉这类机器，导致明明还指着别的播放器却显示"已设为默认"。
     /// </summary>
     private static string? ReadEffectiveDefault(string ext)
     {
-        using (var userChoice = Registry.CurrentUser.OpenSubKey(
-                   @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\UserChoice"))
+        var basePath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\";
+
+        using (var userChoice = Registry.CurrentUser.OpenSubKey(basePath + "UserChoice"))
         {
-            var progId = userChoice?.GetValue("ProgId") as string;
-            if (!string.IsNullOrEmpty(progId))
+            if (userChoice?.GetValue("ProgId") is string progId && !string.IsNullOrEmpty(progId))
+                return progId;
+        }
+
+        using (var latest = Registry.CurrentUser.OpenSubKey(basePath + @"UserChoiceLatest"))
+        using (var latestProg = latest?.OpenSubKey("ProgId"))
+        {
+            if (latestProg?.GetValue(null) is string progId && !string.IsNullOrEmpty(progId))
                 return progId;
         }
 
@@ -155,73 +163,92 @@ public sealed class FileAssociationService : IFileAssociationService
     }
 
     /// <summary>
-    /// 把全部媒体扩展名的默认程序接管到本播放器，并在系统中登记「默认应用」条目。
-    /// Win10/11 真正生效的是 HKCU\...\FileExts\.ext\UserChoice（带哈希，程序无法伪造），
-    /// 但它可以被删除——删掉后系统回落到 HKCU\Software\Classes\.ext 的默认值（我们写的 ProgId）。
-    /// 所以这里做三件事：写类默认值 → 清掉指向别的程序的 UserChoice → 登记 Capabilities
-    /// （让本程序出现在「默认应用 → 按应用设置默认值」里，用户可以一键全部改回）。
-    /// 返回成功接管的扩展名数量。
+    /// 把全部媒体扩展名的类默认值写成本播放器，并登记 Capabilities，最后打开系统的
+    /// 「默认应用 → FlyFire DLAN Player」页面让用户确认，返回当前真正生效的扩展名数量。
+    ///
+    /// 为什么不能直接改默认：Win10/11 生效的是 FileExts\.ext\UserChoice 与 UserChoiceLatest，
+    /// 两者都带系统校验的 Hash（掺了不可知的盐），第三方程序既写不了也伪造不出来；
+    /// 删掉它们也不解决——系统会按内置的应用记录重新生成，甚至把扩展名锁死在「媒体播放器」上
+    /// （本机实测：删掉 .mkv 的 UserChoice/UserChoiceLatest 后，双击仍由 Microsoft.Media.Player 打开，
+    /// 图标也是它的）。所以唯一可靠、且被微软支持的通路是：登记好 Capabilities，
+    /// 打开设置页由用户在该列表里逐条把格式选成本播放器（可用「全选默认」的页面只在部分版本提供），
+    /// 之后双击与图标都会跟着切过来。
     /// </summary>
     public int TakeOverAll()
     {
         Register();
         RegisterCapabilities();
 
-        var taken = 0;
         foreach (var ext in MediaExtensions)
         {
             try
             {
-                using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext))
-                {
-                    var current = key.GetValue(null) as string;
-                    if (!string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // 记下原默认程序，撤销默认时原样还回去
-                        Backup(ext, current);
-                        key.SetValue(null, ProgId);
-                    }
-                }
+                using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext);
+                var current = key.GetValue(null) as string;
+                if (string.Equals(current, ProgId, StringComparison.OrdinalIgnoreCase))
+                    continue;
 
-                if (ClearForeignUserChoice(ext))
-                    taken++;
-                else if (string.Equals(ReadEffectiveDefault(ext), ProgId, StringComparison.OrdinalIgnoreCase))
-                    taken++;
+                // 记下原默认程序，撤销默认时原样还回去
+                Backup(ext, current);
+                key.SetValue(null, ProgId);
             }
             catch (Exception ex)
             {
-                AppLog.Write($"接管 .{ext.TrimStart('.')} 关联失败：{ex.Message}");
+                AppLog.Write($"写入 .{ext.TrimStart('.')} 的类默认值失败：{ex.Message}");
             }
         }
 
-        AppLog.Write($"默认关联接管完成：{taken}/{MediaExtensions.Length}");
+        // 不通知一下 Explorer，图标/类型名会一直用旧缓存，看起来像"没生效"
+        NotifyShellAssociationChanged();
+
+        var taken = DefaultCoverage.Matched;
+        AppLog.Write($"默认关联候选写入完成，当前实际生效 {taken}/{MediaExtensions.Length}");
+
+        OpenedSystemSettings = OpenDefaultAppsPage();
         return taken;
     }
 
-    /// <summary>
-    /// 删除阻挠类默认值生效的 UserChoice。
-    /// 已经指向本程序时保留（没必要动），指向别的程序时删除——这是让类默认值生效的唯一途径。
-    /// </summary>
-    private static bool ClearForeignUserChoice(string ext)
+    /// <summary>打开本程序在「默认应用」里的专属页面（Windows 11 支持按 registeredAppUser 直达）。</summary>
+    private static bool OpenDefaultAppsPage()
     {
-        var path = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\" + ext + @"\UserChoice";
+        const string appName = "FlyFire DLAN Player";
+        string[] targets =
+        [
+            $"ms-settings:defaultapps?registeredAppUser={Uri.EscapeDataString(appName)}",
+            "ms-settings:defaultapps"
+        ];
+
+        foreach (var target in targets)
+        {
+            try
+            {
+                using var process = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"打开默认应用设置页失败（{target}）：{ex.Message}");
+            }
+        }
+
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    /// <summary>通知 Shell「关联变了」，让图标与类型名立刻刷新，不用等重启资源管理器。</summary>
+    private static void NotifyShellAssociationChanged()
+    {
         try
         {
-            using (var key = Registry.CurrentUser.OpenSubKey(path))
-            {
-                if (key is null)
-                    return false;
-                if (string.Equals(key.GetValue("ProgId") as string, ProgId, StringComparison.OrdinalIgnoreCase))
-                    return false;
-            }
-
-            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
-            return true;
+            const int SHCNE_ASSOCCHANGED = 0x08000000;
+            const uint SHCNF_IDLIST = 0x0000;
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, IntPtr.Zero, IntPtr.Zero);
         }
         catch (Exception ex)
         {
-            AppLog.Write($"清理 .{ext.TrimStart('.')} 的 UserChoice 失败（系统可能仍按旧默认程序打开）：{ex.Message}");
-            return false;
+            AppLog.Write($"通知 Shell 关联变更失败：{ex.Message}");
         }
     }
 

@@ -28,8 +28,10 @@ public partial class App : Application
             {
                 var association = new FileAssociationService();
                 var taken = association.TakeOverAll();
-                AppLog.Write($"安装程序请求接管默认关联：已接管 {taken} 个扩展名");
-                Shutdown(taken > 0 ? 0 : 1);
+                // taken 只代表"此刻已经真正生效"的数量：Win10/11 的生效值由 UserChoice 决定，
+                // 刚装好时通常是 0（主流格式还挂在系统媒体播放器上），不是失败，所以一律返回 0。
+                AppLog.Write($"安装程序请求写入默认关联候选：当前实际生效 {taken} 个扩展名");
+                Shutdown(0);
             }
             catch (Exception ex)
             {
