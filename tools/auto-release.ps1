@@ -187,6 +187,9 @@ if (-not $commits) {
     $ErrorActionPreference = $prevEap
 }
 if (-not $commits) { $commits = '- 版本更新' }
+# 自动提交产生的快照提交不进发布说明
+$commits = $commits | Where-Object { $_ -notmatch '自动发布：' }
+if (-not $commits) { $commits = '- 版本更新' }
 
 $notes = @"
 ## 版本 $version
