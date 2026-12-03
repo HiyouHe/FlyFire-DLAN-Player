@@ -38,7 +38,7 @@ public interface IPlaybackService
     bool IsMuted { get; set; }
 
     /// <summary>探测本地媒体宽高与时长，用于投屏 DIDL 元数据。</summary>
-    (bool HasVideo, int Width, int Height, long DurationSeconds) ProbeMedia(string path);
+    (bool HasVideo, int Width, int Height, long DurationSeconds) ProbeMedia(string path, int timeoutMs = 3000);
 
     string? CurrentAudioDeviceId { get; }
     IReadOnlyList<AudioDeviceOption> GetAudioDevices();

@@ -1,4 +1,4 @@
-; ============================================================================
+﻿; ============================================================================
 ;  FlyFire DLAN Player —— Inno Setup 安装脚本
 ;  构建：installer\build-installer.ps1（或直接 ISCC.exe installer\FlyFireDLANPlayer.iss）
 ;
@@ -66,10 +66,65 @@ AllowNoIcons=yes
 Name: "zh"; MessagesFile: "lang\ChineseSimplified.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+; 安装包自定义文案：默认语言(zh) + 英文(en)各一份，避免英文系统下出现中文
+[CustomMessages]
+zh.TaskDefaultAssoc=把视频和音频文件默认交给飞火播放器打开（接管 .mp4/.mkv/.rmvb 等全部支持格式）
+en.TaskDefaultAssoc=Open video and audio files with FlyFire DLAN Player by default (covers .mp4/.mkv/.rmvb and all supported formats)
+zh.TaskFileAssocGroup=文件关联:
+en.TaskFileAssocGroup=File associations:
+zh.DepsTitle=检测结果
+en.DepsTitle=Check results
+zh.DotNetOk=✓ .NET 10 桌面运行时：已安装
+en.DotNetOk=✓ .NET 10 Desktop Runtime: installed
+zh.DotNetMissing=✗ .NET 10 桌面运行时：未安装 —— 安装时会自动静默安装（约 57 MB）
+en.DotNetMissing=✗ .NET 10 Desktop Runtime: not installed — will be installed silently (about 57 MB)
+zh.VcOk=✓ Microsoft Visual C++ 2015-2022 (x64)：已安装
+en.VcOk=✓ Microsoft Visual C++ 2015-2022 (x64): installed
+zh.VcMissing=✗ Microsoft Visual C++ 2015-2022 (x64)：未安装 —— 安装时会自动静默安装（约 24 MB）
+en.VcMissing=✗ Microsoft Visual C++ 2015-2022 (x64): not installed — will be installed silently (about 24 MB)
+zh.VlcOk=✓ libVLC 播放内核：已存在于本机缓存
+en.VlcOk=✓ libVLC playback core: found in the local cache
+zh.InstallingDotNet=正在静默安装 .NET 10 桌面运行时，请稍候（约 1-2 分钟）…
+en.InstallingDotNet=Installing the .NET 10 Desktop Runtime, please wait (about 1-2 minutes)…
+zh.InstallingVc=正在静默安装 Microsoft Visual C++ 运行库，请稍候…
+en.InstallingVc=Installing the Microsoft Visual C++ runtime, please wait…
+zh.EnvPageTitle=运行环境检查
+en.EnvPageTitle=Runtime check
+zh.EnvPageDesc=安装程序已检查本机是否具备运行所需的组件，缺失项会在安装过程中自动静默安装。
+en.EnvPageDesc=Setup checked the components needed to run the player; anything missing is installed silently during setup.
+zh.VlcMissing=· libVLC 播放内核：未下载。这部分约 245 MB，不随安装包分发，程序首次启动时自动下载（需联网）；下载一次后长期有效。
+en.VlcMissing=· libVLC playback core: not downloaded yet. About 245 MB, not bundled with setup; it is downloaded on first launch (needs internet) and then reused.
+zh.SilentHint=静默安装会以管理员权限运行官方安装器，全程无弹窗、不重启系统。
+en.SilentHint=Silent installation runs the official installers with administrator rights: no prompts, no reboot.
+zh.RebootHint=若系统提示需要重启完成 .NET 安装，重启后再运行本程序即可。
+en.RebootHint=If Windows asks for a restart to finish the .NET installation, restart and then run the player.
+zh.DotNetExecFail=无法启动 .NET 桌面运行时安装程序，请检查是否有安全软件拦截。
+en.DotNetExecFail=Cannot start the .NET Desktop Runtime installer; check whether security software is blocking it.
+zh.DotNetInstallFail=安装 .NET 10 桌面运行时失败（错误码 %1）。请手动安装后重新运行本安装程序。
+en.DotNetInstallFail=Installing the .NET 10 Desktop Runtime failed (error code %1). Install it manually and run setup again.
+zh.DotNetNotDetected=已运行 .NET 10 桌面运行时安装程序，但未检测到安装结果，安装无法继续。
+en.DotNetNotDetected=The .NET 10 Desktop Runtime installer ran but the installation was not detected; setup cannot continue.
+zh.ReadyRuntime=运行环境：
+en.ReadyRuntime=Runtimes:
+zh.ReadyDotNet=.NET 10 桌面运行时：
+en.ReadyDotNet=.NET 10 Desktop Runtime: 
+zh.ReadyVc=Visual C++ 2015-2022 x64：
+en.ReadyVc=Visual C++ 2015-2022 x64: 
+zh.ReadyVlc=libVLC 播放内核：
+en.ReadyVlc=libVLC playback core: 
+zh.Ready=就绪
+en.Ready=ready
+zh.ReadyAuto=将在安装时自动安装
+en.ReadyAuto=will be installed during setup
+zh.ReadyVlcCached=本机已有缓存
+en.ReadyVlcCached=cached on this PC
+zh.ReadyVlcDownload=首次启动时自动下载（约 245 MB，需联网）
+en.ReadyVlcDownload=downloaded on first launch (about 245 MB, needs internet)
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; 默认勾选：安装/升级完成后把视频和音频文件的默认打开方式交给本播放器（安装时也可取消勾选）
-Name: "defaultassoc"; Description: "把视频和音频文件默认交给飞火播放器打开（接管 .mp4/.mkv/.rmvb 等全部支持格式）"; GroupDescription: "文件关联:"
+Name: "defaultassoc"; Description: "{cm:TaskDefaultAssoc}"; GroupDescription: "{cm:TaskFileAssocGroup}"
 
 [Files]
 ; 主程序（framework-dependent 发布产物，不含 .pdb）
@@ -103,8 +158,9 @@ var
   #endif
 
 const
-  DotNetDownloadHint = '安装时会自动静默安装（约 57 MB）';
-  VcDownloadHint     = '安装时会自动静默安装（约 24 MB）';
+  { 界面文案统一走 [CustomMessages]，这里只留内部用的空占位，避免中英混排 }
+  DotNetDownloadHint = '';
+  VcDownloadHint     = '';
 
 { ---------- 运行环境检测 ---------- }
 
@@ -314,12 +370,12 @@ var
   Title: TNewStaticText;
   Hint: TNewStaticText;
 begin
-  EnvPage := CreateCustomPage(wpWelcome, '运行环境检查',
-    '安装程序已检查本机是否具备运行所需的组件，缺失项会在安装过程中自动静默安装。');
+  EnvPage := CreateCustomPage(wpWelcome, ExpandConstant('{cm:EnvPageTitle}'),
+    ExpandConstant('{cm:EnvPageDesc}'));
 
   Title := TNewStaticText.Create(EnvPage);
   Title.Parent := EnvPage.Surface;
-  Title.Caption := '检测结果';
+  Title.Caption := ExpandConstant('{cm:DepsTitle}');
   Title.Font.Style := [fsBold];
   Title.Top := 0;
 
@@ -350,8 +406,7 @@ begin
   Hint := TNewStaticText.Create(EnvPage);
   Hint.Parent := EnvPage.Surface;
   Hint.Caption :=
-    '静默安装会以管理员权限运行官方安装器，全程无弹窗、不重启系统。' + #13#10 +
-    '若系统提示需要重启完成 .NET 安装，重启后再运行本程序即可。';
+    ExpandConstant('{cm:SilentHint}') + #13#10 + ExpandConstant('{cm:RebootHint}');
   Hint.Top := VlcLabel.Top + VlcLabel.Height + ScaleY(14);
   Hint.Width := EnvPage.SurfaceWidth;
   Hint.AutoSize := False;
@@ -381,36 +436,34 @@ begin
 
   if IsDotNetReady() then
   begin
-    DotNetLabel.Caption := '✓ .NET 10 桌面运行时：已安装';
+    DotNetLabel.Caption := ExpandConstant('{cm:DotNetOk}');
     DotNetLabel.Font.Color := clGreen;
   end
   else
   begin
-    DotNetLabel.Caption := '✗ .NET 10 桌面运行时：未安装 —— ' + DotNetDownloadHint;
+    DotNetLabel.Caption := ExpandConstant('{cm:DotNetMissing}');
     DotNetLabel.Font.Color := clRed;
   end;
 
   if IsVcReady() then
   begin
-    VcLabel.Caption := '✓ Microsoft Visual C++ 2015-2022 (x64)：已安装';
+    VcLabel.Caption := ExpandConstant('{cm:VcOk}');
     VcLabel.Font.Color := clGreen;
   end
   else
   begin
-    VcLabel.Caption := '✗ Microsoft Visual C++ 2015-2022 (x64)：未安装 —— ' + VcDownloadHint;
+    VcLabel.Caption := ExpandConstant('{cm:VcMissing}');
     VcLabel.Font.Color := clRed;
   end;
 
   if HasVlcRuntime() then
   begin
-    VlcLabel.Caption := '✓ libVLC 播放内核：已存在于本机缓存';
+    VlcLabel.Caption := ExpandConstant('{cm:VlcOk}');
     VlcLabel.Font.Color := clGreen;
   end
   else
   begin
-    VlcLabel.Caption :=
-      '· libVLC 播放内核：未下载。这部分约 245 MB，不随安装包分发，' +
-      '程序首次启动时自动下载（需联网）；下载一次后长期有效。';
+    VlcLabel.Caption := ExpandConstant('{cm:VlcMissing}');
     VlcLabel.Font.Color := clGray;
   end;
 end;
@@ -428,12 +481,12 @@ begin
   { .NET 10 桌面运行时：缺则静默安装，失败则中止（没有它程序起不来） }
   if not IsDotNetReady() then
   begin
-    WizardForm.StatusLabel.Caption := '正在静默安装 .NET 10 桌面运行时，请稍候（约 1-2 分钟）…';
+    WizardForm.StatusLabel.Caption := ExpandConstant('{cm:InstallingDotNet}');
     ExtractTemporaryFile('windowsdesktop-runtime-10-win-x64.exe');
     ExePath := ExpandConstant('{tmp}\windowsdesktop-runtime-10-win-x64.exe');
     if not Exec(ExePath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     begin
-      Result := '无法启动 .NET 桌面运行时安装程序，请检查是否有安全软件拦截。';
+      Result := ExpandConstant('{cm:DotNetExecFail}');
       Exit;
     end;
 
@@ -442,8 +495,7 @@ begin
 
     if not ((ResultCode = 0) or (ResultCode = 1638) or (ResultCode = 3010)) then
     begin
-      Result := Format('安装 .NET 10 桌面运行时失败（错误码 %d）。' + #13#10 +
-                       '请手动安装后重新运行本安装程序。', [ResultCode]);
+      Result := Format(ExpandConstant('{cm:DotNetInstallFail}'), [ResultCode]);
       Exit;
     end;
 
@@ -453,7 +505,7 @@ begin
 
     if not IsDotNetReady() then
     begin
-      Result := '已运行 .NET 10 桌面运行时安装程序，但未检测到安装结果，安装无法继续。';
+      Result := ExpandConstant('{cm:DotNetNotDetected}');
       Exit;
     end;
   end;
@@ -461,7 +513,7 @@ begin
   { VC++ 运行库：缺则静默安装；失败不阻断（多数机器上程序仍可运行，完成页会提示） }
   if not IsVcReady() then
   begin
-    WizardForm.StatusLabel.Caption := '正在静默安装 Microsoft Visual C++ 运行库，请稍候…';
+    WizardForm.StatusLabel.Caption := ExpandConstant('{cm:InstallingVc}');
     ExtractTemporaryFile('vc_redist.x64.exe');
     ExePath := ExpandConstant('{tmp}\vc_redist.x64.exe');
     if Exec(ExePath, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
@@ -491,13 +543,15 @@ begin
   if MemoTasksInfo <> '' then
     Result := Result + NewLine + MemoTasksInfo;
 
-  Result := Result + NewLine + NewLine + '运行环境：' + NewLine;
-  Result := Result + '  .NET 10 桌面运行时：' + IfThenStr(IsDotNetReady(), '就绪', '将在安装时自动安装') + NewLine;
-  Result := Result + '  Visual C++ 2015-2022 x64：' + IfThenStr(IsVcReady(), '就绪', '将在安装时自动安装') + NewLine;
+  Result := Result + NewLine + NewLine + ExpandConstant('{cm:ReadyRuntime}') + NewLine;
+  Result := Result + '  ' + ExpandConstant('{cm:ReadyDotNet}') +
+    IfThenStr(IsDotNetReady(), ExpandConstant('{cm:Ready}'), ExpandConstant('{cm:ReadyAuto}')) + NewLine;
+  Result := Result + '  ' + ExpandConstant('{cm:ReadyVc}') +
+    IfThenStr(IsVcReady(), ExpandConstant('{cm:Ready}'), ExpandConstant('{cm:ReadyAuto}')) + NewLine;
   if HasVlcRuntime() then
-    Result := Result + '  libVLC 播放内核：本机已有缓存'
+    Result := Result + '  ' + ExpandConstant('{cm:ReadyVlc}') + ExpandConstant('{cm:ReadyVlcCached}')
   else
-    Result := Result + '  libVLC 播放内核：首次启动时自动下载（约 245 MB，需联网）';
+    Result := Result + '  ' + ExpandConstant('{cm:ReadyVlc}') + ExpandConstant('{cm:ReadyVlcDownload}');
 end;
 
 { ---------- 卸载：询问是否删除本地数据 ---------- }

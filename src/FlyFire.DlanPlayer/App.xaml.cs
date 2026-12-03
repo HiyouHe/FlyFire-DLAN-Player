@@ -20,6 +20,17 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 投屏共享进程（脱机供流）：主程序用这个参数拉起一个无窗口的自身副本，
+        // 由它常驻监听 HTTP，主程序关掉之后电视仍能继续拉流播完整部片子。
+        // 必须在单实例互斥体和任何窗口之前处理，否则会被当成"第二个主程序"转交掉。
+        if (e.Args.Any(a => string.Equals(a, "--serve", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            var exitCode = ShareServerHost.Run();
+            Shutdown(exitCode);
+            return;
+        }
+
         // 安装器调用：只做注册表接管（默认关联全部媒体格式）然后退出，不弹主窗口。
         // 必须在建窗口之前处理，否则安装向导会闪一下界面。
         if (e.Args.Any(a => string.Equals(a, "--register-defaults", StringComparison.OrdinalIgnoreCase)))
@@ -114,7 +125,9 @@ public partial class App : Application
         collection.AddSingleton<ISubtitleService, SubtitleService>();
         collection.AddSingleton<ISettingsService, SettingsService>();
         collection.AddSingleton<IGpuService, GpuService>();
-        collection.AddSingleton<ILocalMediaShareService, LocalMediaShareService>();
+        // 投屏共享走常驻的独立进程：主程序退出后电视还能继续播
+        collection.AddSingleton<ILocalMediaShareService, RemoteMediaShareService>();
+        collection.AddSingleton<IMediaPrepService, MediaPrepService>();
         collection.AddSingleton<IMediaSliceService, MediaSliceService>();
         collection.AddSingleton<IUrlMediaService, UrlMediaService>();
         collection.AddSingleton<IPlaylistService, PlaylistService>();

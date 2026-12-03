@@ -31,6 +31,17 @@ public interface ICastService
     Task<long?> GetPositionSecondsAsync(DlanDevice device, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 读取渲染端当前媒体的总时长（秒）。优先 GetPositionInfo 的 TrackDuration（跟随当前媒体），
+    /// 不给时退回 GetMediaInfo 的 MediaDuration。
+    /// expectedUri 非空时校验设备报的 URI：刚切媒体后设备仍可能报上一条的 URI/时长
+    /// （实测踩过：投 2 分钟的片子读回上一部 2 小时片的 7341s、或 119s），对不上返回 null 由调用方重试。
+    /// 读到的时长还必须大于本次起点 minSeconds，否则同样视为上一部片子的残留。
+    /// </summary>
+    Task<long?> GetMediaDurationSecondsAsync(
+        DlanDevice device, string? expectedUri = null, long minSeconds = 0,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 读取渲染端传输状态（GetTransportInfo / CurrentTransportState，如 PLAYING/STOPPED/PAUSED）。
     /// 用于停止投屏后读回验证，设备不支持或解析失败时返回 null。
     /// </summary>

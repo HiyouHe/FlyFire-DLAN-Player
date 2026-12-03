@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.56** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.57** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,17 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.57 — casting fixed at the root: whole-file casting, this PC as the remote, the TV keeps playing after you quit
+
+- Fixed: **dragging the local progress bar no longer breaks casting.** The 10-minute slices in 0.0.56 could not be seeked (the TV always read back 10 s), so dragging to 981 s made the poll see "receiver 0 s / local 997 s", decide the segment had ended, and re-slice 615 MB back at 639 s — which felt like "one drag, the cast dies, and it takes ages to come back". Casting now covers the whole file, so a drag is translated into an absolute second offset and sent to the TV: measured target 4588 s / read-back 4588 s, no re-slicing, no interruption, no auto-continuation.
+- New: **whole-file casting.** A faststart MP4 (`moov` at the front) is shared as-is — nothing to prepare, no temporary file, and the TV gets the true duration and plays to the end by itself. Containers the TV won't take (MKV/RMVB/AVI, MP4 with a trailing `moov`) are **remuxed once to TS with stream copy** (no re-encode) and cached by path + size + mtime; a 37 MB clip took 3 s.
+- New: **the local player becomes a remote.** While casting, dragging the slider or pausing/resuming is translated into standard DLNA `Seek`/`Pause`/`Play`. The status bar shows "TV 35:04 / 2:02:21" (H:MM:SS above one hour) next to the local position, so the two timelines are no longer mixed up.
+- New: **detached share process.** Casting starts a headless `--serve` instance of the same executable to serve the stream (reusing the existing firewall rule, so no security prompt). **Closing the app keeps the TV playing** until you stop it on the TV or end the share manually. Settings → Cache shows whether it is running and on which port, with an "End casting share process" button.
+- Improved: **the slice mode is hidden by default** and only kicks in as a fallback when whole-file preparation fails (not enough disk space / remux failure); the 0.0.56 auto-continuation remains for that path.
+- Fixed: **duration no longer comes from the previous clip.** Right after switching media the TV still reports the old URI/duration (a 2-minute clip was read as the previous 2-hour film's 7341 s, and once as 119 s); the value is now accepted only when the URI matches and the duration is larger than the cast start, with one retry, otherwise only the TV position is shown.
+- Fixed: the status bar no longer shows "stopped casting" twice after stopping.
+- Verified on real hardware (7.43 GB 4K film, 2:02:21, real TV): cast from 2101 s read back 2101 s; drag to 4588 s read back 4588 s; 20 s after closing the app the TV advanced from 1:17:36 to 1:17:56 with `TransportState=PLAYING`.
 
 ### 0.0.56 — automatic continuation: cast once, watch through to the end
 

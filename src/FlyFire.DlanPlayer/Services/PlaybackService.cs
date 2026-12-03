@@ -616,8 +616,8 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         }
     }
 
-    /// <summary>用 libVLC 解析本地文件，取视频轨宽高与时长（同步，最多等 3 秒）。</summary>
-    public (bool HasVideo, int Width, int Height, long DurationSeconds) ProbeMedia(string path)
+    /// <summary>用 libVLC 解析本地文件，取视频轨宽高与时长（同步，默认最多等 3 秒）。</summary>
+    public (bool HasVideo, int Width, int Height, long DurationSeconds) ProbeMedia(string path, int timeoutMs = 3000)
     {
         if (libVlc is null || string.IsNullOrWhiteSpace(path))
             return (false, 0, 0, 0);
@@ -625,7 +625,7 @@ public sealed class PlaybackService : IPlaybackService, IDisposable
         try
         {
             using var media = new Media(libVlc, new Uri(path));
-            media.Parse(MediaParseOptions.ParseLocal, 3000);
+            media.Parse(MediaParseOptions.ParseLocal, Math.Clamp(timeoutMs, 500, 15000));
             var duration = media.Duration > 0 ? media.Duration / 1000 : 0;
             foreach (var track in media.Tracks)
             {

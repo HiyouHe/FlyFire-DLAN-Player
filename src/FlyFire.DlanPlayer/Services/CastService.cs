@@ -265,8 +265,77 @@ public sealed class CastService : ICastService
         }
     }
 
-    private static string? ExtractTag(string xml, string localName)
+    /// <summary>
+    /// 读取接收端当前媒体的总时长（秒）。
+    /// expectedUri 非空时必须确认设备报的就是这条媒体，否则返回 null：
+    /// 设备刚切媒体时还会报上一条的 URI/时长（实测：投 2 分钟的片子读回上一部 2 小时片的 7341s，
+    /// 也有读回 119s 的情况），宁可让调用方重试，也不能把错的总时长显示给用户。
+    /// minSeconds 是本次投屏的起点秒数，读到的总时长小于起点说明绝对不是当前媒体，同样丢弃。
+    /// </summary>
+    public async Task<long?> GetMediaDurationSecondsAsync(
+        DlanDevice device, string? expectedUri = null, long minSeconds = 0,
+        CancellationToken cancellationToken = default)
     {
+        // 1) GetPositionInfo：TrackDuration 跟随当前媒体，最可靠
+        try
+        {
+            var body = await SendAsync(device.AvTransportControlUrl, GetServiceType(device),
+                "GetPositionInfo", [("InstanceID", "0")], cancellationToken);
+            var trackUri = ExtractTag(body, "TrackURI");
+            if (!IsSameMedia(trackUri, expectedUri))
+            {
+                CastLog.Write($"读取时长跳过：设备还在报上一条媒体（TrackURI={(string.IsNullOrWhiteSpace(trackUri) ? "空" : trackUri)}）");
+            }
+            else
+            {
+                var trackDuration = ExtractTag(body, "TrackDuration");
+                var parsed = string.IsNullOrWhiteSpace(trackDuration) ? null : ParseClockToSeconds(trackDuration);
+                if (IsPlausibleDuration(parsed, minSeconds))
+                    return parsed;
+            }
+        }
+        catch
+        {
+            // 落到 GetMediaInfo
+        }
+
+        // 2) GetMediaInfo：部分设备 TrackDuration 给 NOT_IMPLEMENTED
+        try
+        {
+            var body = await SendAsync(device.AvTransportControlUrl, GetServiceType(device),
+                "GetMediaInfo", [("InstanceID", "0")], cancellationToken);
+            var currentUri = ExtractTag(body, "CurrentURI");
+            if (!IsSameMedia(currentUri, expectedUri))
+            {
+                CastLog.Write($"读取时长跳过（MediaInfo）：设备还在报上一条媒体（CurrentURI={(string.IsNullOrWhiteSpace(currentUri) ? "空" : currentUri)}）");
+                return null;
+            }
+
+            var duration = ExtractTag(body, "MediaDuration") ?? ExtractTag(body, "CurrentMediaDuration");
+            var parsed = string.IsNullOrWhiteSpace(duration) ? null : ParseClockToSeconds(duration);
+            return IsPlausibleDuration(parsed, minSeconds) ? parsed : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>设备报的 URI 是否就是本次投屏的 URI；设备返回空视为「还没切过来」，按不匹配处理。</summary>
+    private static bool IsSameMedia(string? reportedUri, string? expectedUri)
+    {
+        if (string.IsNullOrWhiteSpace(expectedUri))
+            return true;
+        if (string.IsNullOrWhiteSpace(reportedUri))
+            return false;
+        return string.Equals(reportedUri.Trim(), expectedUri.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>总时长必须大于 0，且不能小于本次投屏起点（否则是上一条媒体的时长）。</summary>
+    private static bool IsPlausibleDuration(long? seconds, long minSeconds) =>
+        seconds is > 0 && seconds > minSeconds;
+
+    private static string? ExtractTag(string xml, string localName)    {
         var doc = XDocument.Parse(xml);
         return doc.Descendants()
             .FirstOrDefault(e => e.Name.LocalName == localName)?.Value;

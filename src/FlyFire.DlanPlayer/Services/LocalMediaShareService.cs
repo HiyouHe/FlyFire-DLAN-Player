@@ -14,22 +14,29 @@ namespace FlyFire.DlanPlayer.Services;
 /// </summary>
 public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposable
 {
-    private readonly ConcurrentDictionary<string, string> files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> files;
     private readonly CancellationTokenSource cts = new();
     private readonly TcpListener listener;
     private readonly Task acceptLoop;
-    private readonly string[] boundAddresses;
     private readonly int port;
     private bool disposed;
 
     public int Port => port;
 
-    public LocalMediaShareService()
+    public LocalMediaShareService() : this(null)
     {
+    }
+
+    /// <summary>
+    /// registry 非空时使用外部提供的「token → 文件路径」表：
+    /// 投屏共享进程（--serve）用这种方式，让它自己决定登记哪些文件。
+    /// </summary>
+    public LocalMediaShareService(ConcurrentDictionary<string, string>? registry)
+    {
+        files = registry ?? new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         listener = new TcpListener(IPAddress.Any, 0); // 端口 0 = 由系统分配空闲端口
         listener.Start();
         port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        boundAddresses = GetLocalIPv4Addresses();
         acceptLoop = Task.Run(AcceptLoopAsync);
     }
 
@@ -41,7 +48,6 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         var host = PickHostAddress(deviceIp);
         if (string.IsNullOrWhiteSpace(host))
             return null;
-
         var token = Guid.NewGuid().ToString("N");
         files[token] = Path.GetFullPath(localPath);
         // URL 带扩展名可让渲染器从地址直接判断格式，避免只靠 Content-Type 猜错宽高/解码方式
@@ -71,13 +77,17 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         return dot >= 0 ? token[..dot] : token;
     }
 
-    /// <summary>优先选与设备同网段的本机地址，否则退回到第一个可用局域网地址。</summary>
-    private string? PickHostAddress(string deviceIp)
+    /// <summary>
+    /// 优先选与设备同网段的本机地址，否则退回到第一个可用局域网地址。
+    /// 静态：主程序那边的代理（RemoteMediaShareService）也要用同一套选址规则。
+    /// </summary>
+    public static string? PickHostAddress(string deviceIp)
     {
+        var boundAddresses = GetLocalIPv4Addresses();
         if (boundAddresses.Length == 0)
             return null;
 
-        if (IPAddress.TryParse(deviceIp, out var deviceAddr))
+        if (IPAddress.TryParse(deviceIp, out _))
         {
             var deviceBytes = deviceIp.Split('.');
             if (deviceBytes.Length == 4)
@@ -93,11 +103,23 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
             }
         }
 
-        return boundAddresses.FirstOrDefault(a => !a.StartsWith("127.", StringComparison.Ordinal));
+        // 同网段没命中时，不能随手取第一个：本机常有一堆 169.254.x（蓝牙/虚拟网卡），
+        // 把这种地址给电视，电视必然拉不到流。
+        return boundAddresses.FirstOrDefault(a =>
+                   !a.StartsWith("127.", StringComparison.Ordinal) &&
+                   !a.StartsWith("169.254.", StringComparison.Ordinal))
+               ?? boundAddresses.FirstOrDefault(a => !a.StartsWith("127.", StringComparison.Ordinal));
     }
+
+    private static string[] cachedAddresses = [];
+    private static DateTime cachedAddressesAt;
 
     private static string[] GetLocalIPv4Addresses()
     {
+        // 地址表缓存 30 秒：投屏期间会反复调用，没必要每次都枚举网卡
+        if (cachedAddresses.Length > 0 && DateTime.UtcNow - cachedAddressesAt < TimeSpan.FromSeconds(30))
+            return cachedAddresses;
+
         var addresses = new List<string>();
         try
         {
@@ -117,7 +139,10 @@ public sealed class LocalMediaShareService : ILocalMediaShareService, IDisposabl
         {
             // 忽略，退回空列表
         }
-        return addresses.ToArray();
+
+        cachedAddresses = addresses.ToArray();
+        cachedAddressesAt = DateTime.UtcNow;
+        return cachedAddresses;
     }
 
     private async Task AcceptLoopAsync()

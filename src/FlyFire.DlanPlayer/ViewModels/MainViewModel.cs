@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IGpuService gpuService;
     private readonly ILocalMediaShareService localMediaShare;
     private readonly IMediaSliceService mediaSliceService;
+    private readonly IMediaPrepService mediaPrepService;
     private readonly IUrlMediaService urlMediaService;
     private readonly IPlaylistService playlistService;
     private readonly ILocalizationService localizationService;
@@ -56,15 +57,36 @@ public sealed partial class MainViewModel : ObservableObject
     private bool lastCastShared;
 
     /// <summary>每段投屏切片的最大长度（秒）。整片复制是 4K 投屏写出数 GB、卡住数分钟的根源。</summary>
+    /// <remarks>分段现在是隐藏的兜底路径：整片直投不可用时才会走到。</remarks>
     private const int CastSliceWindowSeconds = 600;
+
+    // —— 进度换算：接收端时间轴 = 本机时间轴 - 偏移量 ——
+    // 整片直投时偏移为 0（两边时间轴完全一致）；兜底的分段切片时，段内从 0 开始，偏移就是段起点。
+    private long castRemoteOffsetSeconds;
+    private long castingTotalSeconds;                 // 本次投出的总时长（整片=片长，分段=段长），用于状态栏显示电视进度
+    private DateTime lastManualSeekUtc;
+    private string castRemoteProgressText = string.Empty;
+    private int shareServerPort;
 
     // —— 自动接续：本段播完后自动切下一段继续投，直到片尾 ——
     private string? castingSourceUri;                 // 本次投屏的源文件（本地路径），接续时用它再切片
     private long castSegmentStartSeconds;             // 当前这段在源文件里的起点
-    private long castSegmentLengthSeconds = CastSliceWindowSeconds;
+    private long castSegmentLengthSeconds;            // 0 = 整片直投，不参与自动接续
     private long castingSourceDurationSeconds;        // 源文件总时长，0 表示未知
     private DateTime castingSegmentStartedUtc;        // 本段投出时间，用于避免刚投出就被误判为播完
     private bool autoContinueRunning;
+
+    /// <summary>投屏后状态栏右侧的「电视 12:34 / 2:02:21」，两套时间轴不再混在一起算差值。</summary>
+    public string CastRemoteProgressText
+    {
+        get => castRemoteProgressText;
+        private set => SetProperty(ref castRemoteProgressText, value);
+    }
+
+    /// <summary>投屏共享进程状态，供设置页展示（常驻进程，只有用户手动结束才退出）。</summary>
+    public string ShareServerStatus => shareServerPort > 0
+        ? L("ShareServerRunning", shareServerPort)
+        : L("ShareServerStopped");
 
     private AppScene previousScene = AppScene.Welcome;
     private string currentObjectId = "0";
@@ -87,6 +109,7 @@ public sealed partial class MainViewModel : ObservableObject
         IGpuService gpuService,
         ILocalMediaShareService localMediaShare,
         IMediaSliceService mediaSliceService,
+        IMediaPrepService mediaPrepService,
         IUrlMediaService urlMediaService,
         IPlaylistService playlistService,
         ILocalizationService localizationService,
@@ -107,6 +130,7 @@ public sealed partial class MainViewModel : ObservableObject
         this.gpuService = gpuService;
         this.localMediaShare = localMediaShare;
         this.mediaSliceService = mediaSliceService;
+        this.mediaPrepService = mediaPrepService;
         this.urlMediaService = urlMediaService;
         this.playlistService = playlistService;
         this.localizationService = localizationService;
@@ -122,6 +146,8 @@ public sealed partial class MainViewModel : ObservableObject
         // 启动即清一遍上次遗留的切片：以前只在「再投一次屏」时才清，
         // 用户的 cache\slices 里因此躺过 7.2 GB + 3.6 GB 的残片。
         _ = Task.Run(() => mediaSliceService.CleanupStaleSlices());
+        // 整片重封装缓存（cache\cast）同样要清：半成品与过期成品每个都是几 GB
+        _ = Task.Run(() => mediaPrepService.CleanupStale());
 
         // 外观：主题色恢复；语言在构造函数末尾统一初始化（避免早期刷新访问尚未就绪的字段）
         localizationService.LanguageChanged += () =>
@@ -310,6 +336,7 @@ public sealed partial class MainViewModel : ObservableObject
         ToggleQueueCommand = new RelayCommand(ToggleQueue);
         CastToDeviceCommand = new AsyncRelayCommand<DlanDevice>(CastToDeviceAsync, _ => CanCast);
         StopCastCommand = new RelayCommand(() => StopCast());
+        StopShareServerCommand = new RelayCommand(StopShareServer);
         ToggleLocalMuteCommand = new RelayCommand(ToggleLocalMute);
         ClearCacheCommand = new RelayCommand(ClearCache);
         RefreshCacheSizeCommand = new RelayCommand(RefreshCacheSize);
@@ -689,10 +716,14 @@ public sealed partial class MainViewModel : ObservableObject
             playbackService.PlayPause();
 
         // 指令同步：投屏中用户拖动进度条时推一次 Seek，并读回校验；
-        // 不做周期性纠偏，避免接收端反复缓冲卡顿。
+        // 不做周期性纠偏，避免接收端反复缓冲卡顿。整片直投时电视时间轴 = 本机时间轴，
+        // 拖到哪里电视就直接跳到哪里；这里记下时间，20 秒内不做「播完」判定（防止拖动被误判成播完）。
         var device = castingDevice;
         if (IsCasting && device is not null)
-            _ = PushCastSeekWithVerifyAsync(device, seconds);
+        {
+            lastManualSeekUtc = DateTime.UtcNow;
+            _ = PushCastSeekWithVerifyAsync(device, Math.Max(0, seconds - castRemoteOffsetSeconds));
+        }
     }
 
     /// <summary>投屏跳转：推一次 Seek 后读回位置校验，偏差记入 cast.log（只读验证，不做周期纠偏）。</summary>
@@ -744,6 +775,7 @@ public sealed partial class MainViewModel : ObservableObject
     public IRelayCommand ToggleQueueCommand { get; }
     public IAsyncRelayCommand<DlanDevice> CastToDeviceCommand { get; }
     public IRelayCommand StopCastCommand { get; }
+    public IRelayCommand StopShareServerCommand { get; }
     public IRelayCommand ToggleLocalMuteCommand { get; }
     public IRelayCommand ClearCacheCommand { get; }
     public IRelayCommand RefreshCacheSizeCommand { get; }
@@ -906,7 +938,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         var prefix = lastCastSlice
             ? L("CastFromSlice", lastCastStartSeconds, castingDevice.Name) + L("CastSliceWindow", CastSliceWindowSeconds / 60)
-            : L("CastToDevice", castingDevice.Name);
+            : L("CastWholeFile", castingDevice.Name);
         CastStatusText = prefix + L("CastNote") + (lastCastShared ? L("LocalFileShared") : string.Empty);
         StatusText = CastStatusText;
     }
@@ -1494,7 +1526,39 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void OpenSettings() => SettingsRequested?.Invoke();
+    private void OpenSettings()
+    {
+        // 设置页要显示共享进程状态：打开前问一次端口，别显示上一次的残留值
+        RefreshShareServerStatus(silent: true);
+        SettingsRequested?.Invoke();
+    }
+
+    /// <summary>刷新共享进程状态文案（设置页展示）。</summary>
+    private void RefreshShareServerStatus(bool silent = false)
+    {
+        var pong = ShareServerHost.Send("PING", 400);
+        shareServerPort = 0;
+        if (pong is not null && pong.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = pong.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && int.TryParse(parts[1], out var port))
+                shareServerPort = port;
+        }
+        OnPropertyChanged(nameof(ShareServerStatus));
+        if (!silent)
+            StatusText = ShareServerStatus;
+    }
+
+    /// <summary>结束投屏共享进程（用户手动结束的唯一入口）。正在投屏时先停投屏，避免电视端断在半路。</summary>
+    private void StopShareServer()
+    {
+        if (IsCasting)
+            StopCast(L("StatusCastStopped"));
+        var ok = ShareServerHost.Stop();
+        shareServerPort = 0;
+        OnPropertyChanged(nameof(ShareServerStatus));
+        StatusText = ok ? L("ShareServerStopOk") : L("ShareServerStopFail");
+    }
 
     /// <summary>保存并立即重建播放内核，让解码模式/显卡选择马上生效。</summary>
     private void ApplyDecodeSettings()
@@ -2159,6 +2223,7 @@ public sealed partial class MainViewModel : ObservableObject
         CastStatusText = StatusText;
         string? sharedUrl = null;
         string? slicePath = null;
+        CastPreparedMedia? prepared = null;
         try
         {
             // 起点对齐本地当前进度；之后由用户操作（播放/暂停/拖动）指令同步，不做周期性纠偏
@@ -2170,57 +2235,110 @@ public sealed partial class MainViewModel : ObservableObject
                 StatusText = L("StatusPreparingCast");
                 CastStatusText = StatusText;
 
-                // 预切片：把本地文件从当前进度转封装成临时 TS（只切一段，默认 10 分钟），
-                // 渲染器从头播放即等于从当前点开始，绕开部分设备对 HTTP 流 Seek 回 200 OK 却仍从头播的假 OK 问题。
-                var sliceMb = 0L;
-                var sliceProgress = new Progress<long>(bytes =>
+                // libVLC 解析可能等待数秒，放后台线程避免冻结 UI；
+                // 4K 大文件 3 秒不够用（moov 十几 MB），给到 8 秒，避免时长探成 0
+                var probe = await Task.Run(() => playbackService.ProbeMedia(SelectedMedia.Uri, 8000));
+                sourceDurationSeconds = probe.DurationSeconds;
+
+                // 主路径：整片投出去。电视拿到的是「完整时长的文件」，自己从头播到尾；
+                // 拖进度条只是给它发一次 Seek，不再重切片——以前每 10 分钟换一段，边界必卡，
+                // 拖动还会被误判成「本段播完」而接续回更早的位置，看起来像投屏断了很久。
+                var repackPercent = -1;
+                var repackProgress = new Progress<double>(value =>
                 {
-                    var mb = bytes / 1024 / 1024;
-                    if (mb <= sliceMb)
+                    var percent = (int)Math.Round(value * 100);
+                    if (percent <= repackPercent)
                         return;
-                    sliceMb = mb;
-                    CastStatusText = L("StatusSliceProgress", mb, CastSliceWindowSeconds / 60);
+                    repackPercent = percent;
+                    CastStatusText = L("StatusCastRepackProgress", percent);
                     StatusText = CastStatusText;
                 });
-                slicePath = await mediaSliceService.SliceAsync(
-                    SelectedMedia.Uri, startSeconds, CastSliceWindowSeconds, sliceProgress);
 
-                var shareSource = slicePath ?? SelectedMedia.Uri;
-                sharedUrl = localMediaShare.ShareFile(shareSource, device.IpAddress);
-                if (string.IsNullOrWhiteSpace(sharedUrl))
-                    throw new InvalidOperationException(L("LocalShareFail"));
-
-                // 切片后渲染端从头播放，起点应传 0；切片失败回退时仍按本地进度 Seek
-                var castStart = slicePath is not null ? 0 : startSeconds;
-
-                // libVLC 解析可能等待数秒，放后台线程避免冻结 UI
-                var probe = await Task.Run(() => playbackService.ProbeMedia(SelectedMedia.Uri));
-                sourceDurationSeconds = probe.DurationSeconds;
-                long size = 0;
-                try { size = new FileInfo(shareSource).Length; } catch { }
-                mediaToCast = new MediaItem
+                try
                 {
-                    Name = SelectedMedia.Name,
-                    Uri = sharedUrl,
-                    ObjectId = SelectedMedia.ObjectId,
-                    ParentId = SelectedMedia.ParentId,
-                    Source = slicePath is not null ? L("LocalSlice") : L("LocalShare"),
-                    Meta = SelectedMedia.Meta,
-                    Width = probe.Width,
-                    Height = probe.Height,
-                    // 切片时长兜底：ProbeMedia 对部分文件返回 0，减起点就成了负数（曾推 -54s 给电视）；
-                    // 探不到时长时按本段窗口给值，上限按窗口截断。
-                    DurationSeconds = slicePath is not null
-                        ? (probe.DurationSeconds > startSeconds
-                            ? Math.Min(probe.DurationSeconds - startSeconds, CastSliceWindowSeconds)
-                            : CastSliceWindowSeconds)
-                        : probe.DurationSeconds,
-                    SizeBytes = size
-                };
+                    prepared = await mediaPrepService.PrepareWholeAsync(SelectedMedia.Uri, repackProgress);
+                }
+                catch (Exception ex)
+                {
+                    CastLog.Write($"整片准备失败（回退分段兜底）：{ex.GetType().Name}: {ex.Message}");
+                }
 
-                await castService.CastAsync(device, mediaToCast, castStart);
-                castingSlicePath = slicePath;
-                CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={sharedUrl} 起点={castStart}s 切片={slicePath is not null}");
+                if (prepared is not null)
+                {
+                    sharedUrl = localMediaShare.ShareFile(prepared.Path, device.IpAddress);
+                    if (string.IsNullOrWhiteSpace(sharedUrl))
+                        throw new InvalidOperationException(L("LocalShareFail"));
+
+                    long wholeSize = 0;
+                    try { wholeSize = new FileInfo(prepared.Path).Length; } catch { }
+                    mediaToCast = new MediaItem
+                    {
+                        Name = SelectedMedia.Name,
+                        Uri = sharedUrl,
+                        ObjectId = SelectedMedia.ObjectId,
+                        ParentId = SelectedMedia.ParentId,
+                        Source = prepared.Kind == CastPrepKind.Direct ? L("LocalShare") : L("LocalRepacked"),
+                        Meta = SelectedMedia.Meta ?? string.Empty,
+                        Width = probe.Width,
+                        Height = probe.Height,
+                        // 整片必须给完整片长：电视据此显示总时长，也才允许拖到任意位置
+                        DurationSeconds = probe.DurationSeconds,
+                        SizeBytes = wholeSize
+                    };
+
+                    await castService.CastAsync(device, mediaToCast, startSeconds);
+                    CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={sharedUrl} 起点={startSeconds}s " +
+                                  $"整片={(prepared.Kind == CastPrepKind.Direct ? "原文件" : "重封装")} 时长={probe.DurationSeconds}s");
+                }
+                else
+                {
+                    // —— 兜底：整片直投不可用（空间不足/重封装失败）时才退回 10 分钟分段 ——
+                    CastLog.Write("整片直投不可用，回退分段兜底模式");
+                    var sliceMb = 0L;
+                    var sliceProgress = new Progress<long>(bytes =>
+                    {
+                        var mb = bytes / 1024 / 1024;
+                        if (mb <= sliceMb)
+                            return;
+                        sliceMb = mb;
+                        CastStatusText = L("StatusSliceProgress", mb, CastSliceWindowSeconds / 60);
+                        StatusText = CastStatusText;
+                    });
+                    slicePath = await mediaSliceService.SliceAsync(
+                        SelectedMedia.Uri, startSeconds, CastSliceWindowSeconds, sliceProgress);
+
+                    var shareSource = slicePath ?? SelectedMedia.Uri;
+                    sharedUrl = localMediaShare.ShareFile(shareSource, device.IpAddress);
+                    if (string.IsNullOrWhiteSpace(sharedUrl))
+                        throw new InvalidOperationException(L("LocalShareFail"));
+
+                    // 切片后渲染端从头播放，起点应传 0；切片失败回退时仍按本地进度 Seek
+                    var castStart = slicePath is not null ? 0 : startSeconds;
+                    long size = 0;
+                    try { size = new FileInfo(shareSource).Length; } catch { }
+                    mediaToCast = new MediaItem
+                    {
+                        Name = SelectedMedia.Name,
+                        Uri = sharedUrl,
+                        ObjectId = SelectedMedia.ObjectId,
+                        ParentId = SelectedMedia.ParentId,
+                        Source = slicePath is not null ? L("LocalSlice") : L("LocalShare"),
+                        Meta = SelectedMedia.Meta ?? string.Empty,
+                        Width = probe.Width,
+                        Height = probe.Height,
+                        // 切片时长兜底：ProbeMedia 对部分文件返回 0，减起点就成了负数（曾推 -54s 给电视）；
+                        // 探不到时长时按本段窗口给值，上限按窗口截断。
+                        DurationSeconds = slicePath is not null
+                            ? (probe.DurationSeconds > startSeconds
+                                ? Math.Min(probe.DurationSeconds - startSeconds, CastSliceWindowSeconds)
+                                : CastSliceWindowSeconds)
+                            : probe.DurationSeconds,
+                        SizeBytes = size
+                    };
+
+                    await castService.CastAsync(device, mediaToCast, castStart);
+                    CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={sharedUrl} 起点={castStart}s 分段兜底");
+                }
             }
             else
             {
@@ -2228,8 +2346,32 @@ public sealed partial class MainViewModel : ObservableObject
                 CastLog.Write($"投屏请求已发出：{device.Name}({device.IpAddress}) url={mediaToCast.Uri} 起点={startSeconds}s 直链");
             }
 
+            // 本机探不到时长时（部分 4K 大文件 libVLC 解析超时），用接收端读到的真实时长兜底：
+            // 状态栏要能显示「电视 46:41 / 2:02:21」，而不是只有半截。
+            // 设备刚切媒体时可能仍报上一条的时长，所以做两轮并校验 TrackURI。
+            if (sourceDurationSeconds <= 0)
+            {
+                var reported = await castService.GetMediaDurationSecondsAsync(device, mediaToCast.Uri, startSeconds);
+                if (reported is not > 0)
+                {
+                    await Task.Delay(900);
+                    reported = await castService.GetMediaDurationSecondsAsync(device, mediaToCast.Uri, startSeconds);
+                }
+                if (reported is > 0)
+                {
+                    sourceDurationSeconds = reported.Value;
+                    CastLog.Write($"本机未探到时长，采用接收端报告的总时长 {reported}s");
+                }
+                else
+                {
+                    CastLog.Write("本机与接收端都读不到总时长，状态栏只显示电视进度");
+                }
+            }
+
             castingDevice = device;
             castingSharedUrl = sharedUrl;
+            // 只有分段兜底会有临时切片需要停投时删掉；整片用的是原文件/重封装缓存，不能删
+            castingSlicePath = slicePath;
             previousMuteBeforeCast = playbackService.IsMuted;
             playbackService.IsMuted = true;
             IsLocalMuted = true;
@@ -2238,23 +2380,28 @@ public sealed partial class MainViewModel : ObservableObject
             StartCastDiagnostic();
 
             // 记录形态供语言切换重算
-            lastCastSlice = slicePath is not null;
+            lastCastSlice = prepared is null && slicePath is not null;
             lastCastStartSeconds = startSeconds;
             lastCastShared = sharedUrl is not null;
 
-            // 自动接续所需的上下文：源文件、本段起点/长度、源总时长
+            // 进度换算与自动接续所需的上下文
             castingSourceUri = IsLocalFile(SelectedMedia) ? SelectedMedia.Uri : null;
+            // 整片直投：两边时间轴一致（偏移 0）；分段兜底：段内从 0 开始，偏移就是段起点
+            castRemoteOffsetSeconds = lastCastSlice ? startSeconds : 0;
             castSegmentStartSeconds = startSeconds;
-            castSegmentLengthSeconds = slicePath is not null
+            // 0 = 整片直投，不参与自动接续；只有分段兜底才需要一个段长
+            castSegmentLengthSeconds = lastCastSlice
                 ? Math.Max(1, mediaToCast.DurationSeconds > 0 ? mediaToCast.DurationSeconds : CastSliceWindowSeconds)
                 : 0;
             castingSourceDurationSeconds = sourceDurationSeconds;
+            castingTotalSeconds = lastCastSlice ? castSegmentLengthSeconds : sourceDurationSeconds;
             castingSegmentStartedUtc = DateTime.UtcNow;
+            CastRemoteProgressText = string.Empty;
 
             // 接收端自行播放：本机换片/停止不再结束投屏，直到用户点「停止投屏」或下一次投屏
-            var prefix = slicePath is not null
+            var prefix = lastCastSlice
                 ? L("CastFromSlice", startSeconds, device.Name) + L("CastSliceWindow", CastSliceWindowSeconds / 60)
-                : L("CastToDevice", device.Name);
+                : L("CastWholeFile", device.Name);
             CastStatusText = prefix +
                 L("CastNote") +
                 (sharedUrl is null ? string.Empty : L("LocalFileShared"));
@@ -2385,12 +2532,16 @@ public sealed partial class MainViewModel : ObservableObject
                     var remote = await castService.GetPositionSecondsAsync(device, token);
                     var state = await castService.GetTransportStateAsync(device, token);
                     var local = Math.Max(0, playbackService.Time);
+                    // 接收端时间轴换算到本机时间轴：整片直投偏移为 0，分段兜底要加段起点
+                    var remoteAbsolute = remote + castRemoteOffsetSeconds;
                     if (remote is null)
                         CastLog.Write($"巡检：{device.Name} 进度读取失败/不支持（本机 {local}s）— 接收端可能已停止或设备不支持 GetPositionInfo");
                     else
-                        CastLog.Write($"巡检：{device.Name} 接收端 {remote}s / 本机 {local}s / 差 {local - remote.Value}s");
+                        CastLog.Write($"巡检：{device.Name} 接收端 {remoteAbsolute}s（原始 {remote}s）/ 本机 {local}s / 差 {local - remoteAbsolute}s / 状态 {state ?? "未知"}");
 
-                    // 自动接续：本段（10 分钟切片）播完后切下一段继续投，用户只需点一次投屏
+                    UpdateCastRemoteProgress(remoteAbsolute);
+
+                    // 自动接续：只服务分段兜底模式（整片直投时 castSegmentLengthSeconds = 0，不会触发）
                     await TryAutoContinueAsync(device, remote, state, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -2411,9 +2562,32 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>状态栏右侧显示电视端真实进度：「电视 34:31 / 2:02:21」。整片投屏下这就是片子进度。</summary>
+    private void UpdateCastRemoteProgress(long? remoteAbsolute)
+    {
+        if (!IsCasting || remoteAbsolute is null)
+            return;
+        var text = castingTotalSeconds > 0
+            ? L("CastRemoteTime", FormatClock(remoteAbsolute.Value), FormatClock(castingTotalSeconds))
+            : L("CastRemoteTimeOnly", FormatClock(remoteAbsolute.Value));
+        RunOnUi(() => CastRemoteProgressText = text);
+    }
+
+    /// <summary>超过 1 小时的时长用 H:MM:SS，否则 MM:SS（整片 2 小时片不能显示成 122:21）。</summary>
+    private static string FormatClock(long seconds)
+    {
+        if (seconds < 0)
+            seconds = 0;
+        return seconds >= 3600
+            ? $"{seconds / 3600}:{seconds % 3600 / 60:00}:{seconds % 60:00}"
+            : $"{seconds / 60:00}:{seconds % 60:00}";
+    }
+
     /// <summary>
-    /// 本段播完就自动切下一段继续投。判据：接收端进度到达本段末尾附近，或 DMR 报告 STOPPED/NO_MEDIA_PRESENT。
-    /// 只在「切片投屏 + 有源文件」时生效，刚投出 20 秒内不判定（避免个别设备先报 STOPPED 再 Play）。
+    /// 本段播完就自动切下一段继续投（仅分段兜底模式）。
+    /// 判据必须严格：只有「进度确实到段尾」或「设备报 STOPPED 且进度已在段尾附近」才续；
+    /// 以前只要读到 0s/STOPPED 就续，用户一拖进度条（电视 Seek 不生效、位置归零）就被当成播完，
+    /// 续到了更早的位置，表现成「投屏断了、很久才恢复」。
     /// </summary>
     private async Task TryAutoContinueAsync(
         DlanDevice device, long? remoteSeconds, string? transportState, CancellationToken token)
@@ -2424,14 +2598,21 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         if (DateTime.UtcNow - castingSegmentStartedUtc < TimeSpan.FromSeconds(8))
             return;
+        // 用户刚拖过进度：20 秒内一律不判播完，给接收端缓冲和定位的时间
+        if (lastManualSeekUtc != default && DateTime.UtcNow - lastManualSeekUtc < TimeSpan.FromSeconds(20))
+            return;
         if (!ReferenceEquals(castingDevice, device))
             return;
 
         var state = transportState?.Trim().ToUpperInvariant();
         var stopped = state is "STOPPED" or "NO_MEDIA_PRESENT";
         var nearEnd = remoteSeconds is { } pos && pos >= Math.Max(1, castSegmentLengthSeconds - 2);
-        if (!stopped && !nearEnd)
+        if (!nearEnd && !(stopped && remoteSeconds is null))
+        {
+            if (stopped)
+                CastLog.Write($"自动接续跳过：接收端已停止但进度只有 {remoteSeconds?.ToString() ?? "未知"}s（段长 {castSegmentLengthSeconds}s），不当作播完");
             return;
+        }
 
         autoContinueRunning = true;
         try
@@ -2524,6 +2705,9 @@ public sealed partial class MainViewModel : ObservableObject
 
         castSegmentStartSeconds = nextStart;
         castSegmentLengthSeconds = CastSliceWindowSeconds;
+        castRemoteOffsetSeconds = nextStart;
+        castingTotalSeconds = CastSliceWindowSeconds;
+        CastRemoteProgressText = string.Empty;
         lastCastStartSeconds = nextStart;
         lastCastSlice = true;
         lastCastShared = true;
@@ -2571,8 +2755,14 @@ public sealed partial class MainViewModel : ObservableObject
         playbackService.IsMuted = previousMuteBeforeCast;
         IsLocalMuted = previousMuteBeforeCast;
         IsCasting = false;
-        CastStatusText = message ?? L("StatusCastStopped");
-        StatusText = CastStatusText;
+        castRemoteOffsetSeconds = 0;
+        castingTotalSeconds = 0;
+        castSegmentLengthSeconds = 0;
+        lastManualSeekUtc = default;
+        CastRemoteProgressText = string.Empty;
+        // 停播提示只放 StatusText 一处，CastStatusText 留空，否则状态栏会出现「已停止投屏 · 已停止投屏」
+        StatusText = message ?? L("StatusCastStopped");
+        CastStatusText = string.Empty;
 
         if (device is null)
         {

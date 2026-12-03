@@ -805,6 +805,8 @@
                 <TextBlock Text="{Binding StatusText}" Margin="0,0,24,0"/>
                 <TextBlock Text="{Binding CastStatusText}" Margin="0,0,24,0"
                            Foreground="{DynamicResource AccentBrush}"/>
+                <!-- 电视端真实进度：整片投屏时就是片子进度，与本机时间轴分开显示 -->
+                <TextBlock Text="{Binding CastRemoteProgressText}" Margin="0,0,24,0" Foreground="#9AD1FF"/>
                 <TextBlock Text="{Binding DecodeInfoText}" Margin="0,0,24,0"/>
                 <TextBlock Text="{DynamicResource SubtitleOff}" Margin="0,0,24,0"/>
                 <TextBlock Text="{DynamicResource PlayCore}"/>

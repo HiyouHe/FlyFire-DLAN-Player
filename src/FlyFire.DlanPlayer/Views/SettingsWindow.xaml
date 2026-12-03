@@ -231,6 +231,13 @@
                                    FontSize="16" Margin="0,0,0,16"/>
                         <Button Style="{StaticResource PrimaryToolButton}" Content="{DynamicResource ClearCache}"
                                 Command="{Binding ClearCacheCommand}" HorizontalAlignment="Left"/>
+
+                        <!-- 投屏共享进程：常驻后台供流，只有这里能手动结束 -->
+                        <TextBlock Text="{DynamicResource ShareServerSection}" Margin="0,20,0,6"/>
+                        <TextBlock Text="{Binding ShareServerStatus}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Foreground="#9AD1FF"/>
+                        <Button Style="{StaticResource PrimaryToolButton}" Content="{DynamicResource StopShareServer}"
+                                Command="{Binding StopShareServerCommand}" HorizontalAlignment="Left"/>
                     </StackPanel>
                 </TabItem>
                 <TabItem Header="{DynamicResource TabComponents}">
