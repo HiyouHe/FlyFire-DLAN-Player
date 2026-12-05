@@ -4,7 +4,7 @@
 
 A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local media**.
 
-- Version: **0.0.62** (must not be bumped to 1.0.0 without permission)
+- Version: **0.0.63** (must not be bumped to 1.0.0 without permission)
 - License: **GPLv3** (see `LICENSE`)
 - Stack: .NET 10 / WPF / C#, MVVM + DI, LibVLCSharp over the libVLC runtime
 
@@ -66,6 +66,17 @@ A dual-mode Windows desktop player: **browse LAN/DLNA shares** and **play local 
 - Built-in offline HTML manual (`Help.htm`) opened in an embedded window
 
 ## Changelog
+
+### 0.0.63 — double-click fullscreen on a second monitor, and no more light band above the picture
+
+- **The light band above the picture**: the video host window is a `Static`-class window created by libVLCSharp, and that class paints its background in the system button grey (#F0F0F0). libVLC's real picture window (`VLC video output`) only covers the area that has picture, so the leftover band showed the host's grey. The app now takes over `WM_ERASEBKGND` and `WM_PAINT` on those windows and fills the client area black (`BeginPaint`/`FillRect`), then forces one repaint, so the band matches the player's black background without waiting for a resize.
+- Symptom: with the window on a secondary monitor, double-clicking the video did not go fullscreen (it worked on the primary monitor).
+- Cause 1: the double-click test was hard-coded to "gap ≤ 400 ms, movement ≤ 10 px", while Windows defaults to a 500 ms double-click time. A secondary monitor composites a little later, so an ordinary double-click was split into two single clicks — the picture just paused and resumed.
+- Cause 2: the gate required "foreground window handle == main window handle". On a second monitor or in fullscreen, libVLC re-parents the video window into an owned top-level window, so the foreground handle is no longer the main window and the double-click was rejected at the very first step, without even a log line.
+- Cause 3: fullscreen was placed by `MonitorFromWindow` (the monitor nearest the window's centre), which picks the wrong screen when the window straddles two monitors.
+- Fix: double-click speed and tolerance now come from the system (`GetDoubleClickTime`, `SM_CXDOUBLECLK`) and the single-click delay follows it; the foreground gate accepts the main window or its owned popups; fullscreen is placed by `MonitorFromPoint` on the monitor where you double-clicked.
+- New diagnostics: a rejected double-click logs `CLICK gap=…ms d=(…)` together with the system limits, and both accepted and refused double-clicks get a line, so `logs\doubleclick.log` tells you whether timing, movement or the foreground gate was to blame.
+- Verified on a single screen: double-click goes fullscreen at `(0,0)-(1920,1080)`, double-click again restores, with `CLICK gap=7101ms` / `DBL gap=97ms` in the log.
 
 ### 0.0.62 — the left panel's right border finally drags
 

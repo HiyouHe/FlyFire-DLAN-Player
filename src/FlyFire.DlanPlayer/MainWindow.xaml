@@ -358,8 +358,8 @@
                 </Grid>
 
                 <!-- 单一 VideoView 常驻：播放与全屏共用同一个 HwndHost，避免切换视图时黑屏 -->
-                <Grid Visibility="{Binding IsVideoVisible, Converter={StaticResource BoolToVisibility}}">
-                    <vlc:VideoView x:Name="VideoView"/>
+                <Grid Background="#050505" Visibility="{Binding IsVideoVisible, Converter={StaticResource BoolToVisibility}}">
+                    <vlc:VideoView x:Name="VideoView" Background="#FF000000"/>
                     <!-- 透明命中层：即使 HwndHost 吞掉原生鼠标消息，WPF 命中测试仍有机会收到双击 -->
                     <Border Background="Transparent" Panel.ZIndex="1"
                             PreviewMouseLeftButtonDown="VideoHitArea_PreviewMouseLeftButtonDown"/>

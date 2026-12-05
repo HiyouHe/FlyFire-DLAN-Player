@@ -75,12 +75,22 @@ public partial class MainWindow : Window
     private DateTime lastMouseDownTime = DateTime.MinValue;
     private int lastMouseDownX;
     private int lastMouseDownY;
-    private const int DoubleClickIntervalMs = 400;
-    private const int DoubleClickDistancePx = 10;
 
-    // 单击播放/暂停：延迟略大于双击窗口，双击时取消、无第二击则执行暂停/继续
+    // 双击判定不再写死 400ms / 10px，取系统「双击速度、双击范围」：
+    // Windows 默认双击间隔是 500ms，比原来的 400ms 宽松；用户把系统双击速度调慢、
+    // 或副屏上合成有延迟、手速稍慢，固定 400ms 会把一次正常双击判成两次单击，
+    // 表现正是"双击画面没反应，只是暂停了一下又继续"。
+    private static int DoubleClickIntervalMs => Math.Max(200, (int)GetDoubleClickTime());
+    private static int DoubleClickDistancePxX => Math.Max(4, GetSystemMetrics(SM_CXDOUBLECLK));
+    private static int DoubleClickDistancePxY => Math.Max(4, GetSystemMetrics(SM_CYDOUBLECLK));
+
+    // 双击发生在哪一点（屏幕物理像素）→ 全屏就用那一块显示器。
+    // 双屏时窗口可能横跨两块屏，MonitorFromWindow 取的是「离窗口重心最近的屏」，会取错。
+    private NativeRect? fullscreenAnchorMonitor;
+
+    // 单击播放/暂停：延迟必须大于双击窗口，否则第二击还没落下，暂停就已经执行了
     private DispatcherTimer? singleClickTimer;
-    private const int SingleClickDelayMs = 450;
+    private static int SingleClickDelayMs => DoubleClickIntervalMs + 60;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MouseHookPoint { public int X; public int Y; }
@@ -156,6 +166,18 @@ public partial class MainWindow : Window
     // 这里直接用物理像素 + MonitorFromWindow 定位，绕开 DPI 换算误差。
     // ---------------------------------------------------------------------
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+    // 双击速度（ms）与双击范围（像素）：取用户在系统里设的值，别自己写死
+    private const int SM_CXDOUBLECLK = 36;
+    private const int SM_CYDOUBLECLK = 37;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Point pt, uint dwFlags);
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
@@ -228,6 +250,33 @@ public partial class MainWindow : Window
         if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
             return info.rcWork;
         return GetMonitorRect(hwnd);
+    }
+
+    /// <summary>取某一点所在显示器的完整矩形（物理像素）。双屏全屏要按「用户点的那块屏」走。</summary>
+    private static NativeRect? GetMonitorRectFromPoint(int x, int y)
+    {
+        var monitor = MonitorFromPoint(new Point(x, y), MONITOR_DEFAULTTONEAREST);
+        var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            return info.rcMonitor;
+        return null;
+    }
+
+    /// <summary>
+    /// 前台窗口是不是「自己这边的窗口」：主窗口本身，或者主窗口的 owned 弹出窗。
+    /// 副屏/全屏时 libVLC 会把画面窗口重挂成主窗口的 owned 顶层窗，此时
+    /// GetForegroundWindow() 不再等于主窗口句柄；以前这里硬比句柄，
+    /// 于是副屏上的双击在第一步就被挡掉，连日志都不留一条。
+    /// 设置/关于等独立窗口的根仍是它们自己，不会被误认成主窗口。
+    /// </summary>
+    private bool IsOursForeground(IntPtr foreground)
+    {
+        if (foreground == IntPtr.Zero || mainWindowHandle == IntPtr.Zero)
+            return false;
+        if (foreground == mainWindowHandle)
+            return true;
+        return GetAncestor(foreground, GA_ROOT) == mainWindowHandle ||
+               GetAncestor(foreground, GA_ROOTOWNER) == mainWindowHandle;
     }
 
     private static Rect? GetWindowPhysicalRect(IntPtr hwnd)
@@ -396,6 +445,47 @@ public partial class MainWindow : Window
     private EnumChildProc? dropEnumProc;
     private EnumChildProc? ieDropEnumProc;
     private readonly HashSet<IntPtr> ieDropLogged = new();
+
+    // 视频留边背景：libVLC 的画面窗口（"VLC video output"）只覆盖真正有画面的那块，
+    // 上下留边由宿主窗口（WPF 的 HwndHost，窗口类 "Static"）露出来，
+    // 而 Static 类的默认背景是白色的——这就是"画面上方一条白带"的来源。
+    // 这里在这些窗口的 WM_ERASEBKGND 里统一刷黑，与播放器黑底一致。
+    private const int WM_ERASEBKGND = 0x0014;
+    private const int WM_PAINT = 0x000F;
+    private static IntPtr blackBackgroundBrush = IntPtr.Zero;
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateSolidBrush(int color);
+
+    [DllImport("user32.dll")]
+    private static extern int FillRect(IntPtr hdc, ref NativeRect rect, IntPtr brush);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr hWnd, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern bool InvalidateRect(IntPtr hWnd, IntPtr lpRect, bool bErase);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginPaint(IntPtr hWnd, out PAINTSTRUCT paintStruct);
+
+    [DllImport("user32.dll")]
+    private static extern bool EndPaint(IntPtr hWnd, ref PAINTSTRUCT paintStruct);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public int fErase;
+        public NativeRect rcPaint;
+        public int fRestore;
+        public int fIncUpdate;
+        public IntPtr reserved0;
+        public IntPtr reserved1;
+        public IntPtr reserved2;
+        public IntPtr reserved3;
+    }
+
 
     private delegate IntPtr SUBCLASSPROC(IntPtr hWnd, int uMsg, IntPtr wParam, IntPtr lParam,
         UIntPtr uIdSubclass, IntPtr dwRefData);
@@ -637,7 +727,12 @@ public partial class MainWindow : Window
             RegisterOleDropTarget(h);
             DragAcceptFiles(h, true);
             if (dropSubclassProc is not null && SetWindowSubclass(h, dropSubclassProc, (UIntPtr)1, IntPtr.Zero))
+            {
                 dropSubclassedWindows.Add(h);
+                // 立刻重画一次，让刚接管的白底马上变成黑底（否则要等下一次尺寸变化才刷新）
+                InvalidateRect(h, IntPtr.Zero, true);
+                AppLog.Write($"视频窗口接管（拖放 + 黑底）：class={name} hwnd={h}");
+            }
             return true;
         };
 
@@ -661,6 +756,43 @@ public partial class MainWindow : Window
             HandleDroppedFiles(wParam);
             return IntPtr.Zero;
         }
+
+        if (uMsg == WM_ERASEBKGND || uMsg == WM_PAINT)
+        {
+            // 视频宿主窗口是 "Static" 类，默认底是按钮灰（#F0F0F0），而且它是自己
+            // 在 WM_PAINT 里画的，只拦 WM_ERASEBKGND 没用。这里两种消息都接管：
+            // 统一按客户区刷黑，跟播放器黑底一致，留边不会再露出灰白条。
+            try
+            {
+                if (blackBackgroundBrush == IntPtr.Zero)
+                    blackBackgroundBrush = CreateSolidBrush(0); // RGB(0,0,0)
+
+                if (blackBackgroundBrush != IntPtr.Zero)
+                {
+                    if (uMsg == WM_PAINT)
+                    {
+                        var hdc = BeginPaint(hWnd, out var ps);
+                        if (hdc != IntPtr.Zero)
+                        {
+                            if (GetClientRect(hWnd, out var client))
+                                FillRect(hdc, ref client, blackBackgroundBrush);
+                            EndPaint(hWnd, ref ps);
+                            return IntPtr.Zero;
+                        }
+                    }
+                    else if (GetClientRect(hWnd, out var client) &&
+                             FillRect(wParam, ref client, blackBackgroundBrush) != 0)
+                    {
+                        return new IntPtr(1);
+                    }
+                }
+            }
+            catch
+            {
+                // 刷不上就退回默认处理
+            }
+        }
+
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
@@ -793,17 +925,28 @@ public partial class MainWindow : Window
                 // 注意记录范围已由上面的进程归属闸限定为本进程窗口内的点击。
                 var isDouble =
                     (now - lastMouseDownTime).TotalMilliseconds <= DoubleClickIntervalMs &&
-                    Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePx &&
-                    Math.Abs(data.Pt.Y - lastMouseDownY) <= DoubleClickDistancePx;
+                    Math.Abs(data.Pt.X - lastMouseDownX) <= DoubleClickDistancePxX &&
+                    Math.Abs(data.Pt.Y - lastMouseDownY) <= DoubleClickDistancePxY;
+                var gapMs = (now - lastMouseDownTime).TotalMilliseconds;
+                var dxPx = Math.Abs(data.Pt.X - lastMouseDownX);
+                var dyPx = Math.Abs(data.Pt.Y - lastMouseDownY);
                 lastMouseDownTime = now;
                 lastMouseDownX = data.Pt.X;
                 lastMouseDownY = data.Pt.Y;
 
-                // 第二道闸：前台窗口不是主窗口就直接放行，绝不在别的程序里
+                // 第二道闸：前台不是「自己这边」的窗口就直接放行，绝不在别的程序里
                 // 枚举子窗口、跑 TransformToAncestor、写日志（那会让全系统点击都变卡）。
+                // 注意这里认「主窗口或其 owned 弹出窗」：副屏/全屏时 libVLC 会把画面窗口
+                // 重挂成主窗口的 owned 顶层窗，前台句柄就不再等于主窗口，
+                // 以前硬比句柄会把副屏上的双击整个挡掉（连日志都没有）。
                 var foreground = GetForegroundWindow();
-                if (foreground == IntPtr.Zero || foreground != mainWindowHandle)
+                if (!IsOursForeground(foreground))
+                {
+                    if (isDouble)
+                        LogDoubleClick($"DBL-REJECT reason=foreground fg={foreground} main={mainWindowHandle} " +
+                                       $"at={data.Pt.X},{data.Pt.Y}");
                     return CallNextHookEx(mouseHookHandle, nCode, wParam, lParam);
+                }
 
                 // 诊断：确认本次点击究竟命中哪个窗口（static 视频子窗口 / 命中层 / 主窗口）
                 var cls = new StringBuilder(256);
@@ -845,12 +988,12 @@ public partial class MainWindow : Window
                     (rootWnd != IntPtr.Zero && rootWnd == mainWindowHandle) ||
                     (ownerWnd != IntPtr.Zero && ownerWnd == mainWindowHandle);
 
+                var onVideo = (hitArea || isVideoSurface || inVideoRect) && isMainWindowHit && hitPid == selfPid;
+
                 if (viewModel?.Scene is AppScene.Playing or AppScene.Fullscreen)
                 {
-                    // 只在「真的判定成双击」时写日志：这份日志以前是每次点击都写，
-                    // 全局钩子 + 无轮转会把手感拖垮、把磁盘写满，排查也不需要单击流水账。
                     if (isDouble)
-                        LogDoubleClick($"DBL at={data.Pt.X},{data.Pt.Y} hitArea={hitArea} " +
+                        LogDoubleClick($"DBL at={data.Pt.X},{data.Pt.Y} gap={gapMs:F0}ms d=({dxPx},{dyPx}) hitArea={hitArea} " +
                                        $"videoSurface={isVideoSurface} inVideoRect={inVideoRect} " +
                                        $"videoRect={(videoRect is { } v ? $"({v.Left:F0},{v.Top:F0},{v.Width:F0},{v.Height:F0})" : "null")} " +
                                        $"local=({local.X:F0},{local.Y:F0}) " +
@@ -858,15 +1001,24 @@ public partial class MainWindow : Window
                                        $"winRect={GetWindowPhysicalRect(mainWindowHandle)} " +
                                        $"cls={cls} pid={hitPid} self={hitPid == selfPid} " +
                                        $"root={rootWnd} owner={ownerWnd} mainHit={isMainWindowHit} " +
-                                       $"main={mainWindowHandle} accept={(hitArea || isVideoSurface || inVideoRect) && isMainWindowHit && hitPid == selfPid}");
+                                       $"main={mainWindowHandle} accept={onVideo}");
+                    else if (onVideo)
+                        // 点在画面上却没判成双击：把「间隔/位移」记下来。
+                        // 这正是"双击没反应"的两种典型原因（间隔超过双击速度、两次落点差太多），
+                        // 有这一行就能直接看出是判定问题还是别的问题。
+                        LogDoubleClick($"CLICK at={data.Pt.X},{data.Pt.Y} gap={gapMs:F0}ms d=({dxPx},{dyPx}) " +
+                                       $"limit={DoubleClickIntervalMs}ms/{DoubleClickDistancePxX}px " +
+                                       $"cls={cls} foreground={foreground} main={mainWindowHandle}");
 
                     // 用「顶层根窗口（或根所有者）== 主窗口」判定：既能覆盖 static/VLC 子窗口的点击
                     // （其根仍是主窗口），又能排除设置/关于等本进程其他窗口的误触。
-                    if ((hitArea || isVideoSurface || inVideoRect) && isMainWindowHit && hitPid == selfPid)
+                    if (onVideo)
                     {
                         if (isDouble)
                         {
-                            // 双击：取消待执行的单击，切换全屏
+                            // 双击：取消待执行的单击，切换全屏。
+                            // 先记下双击点所在的那块显示器，全屏就铺到这块屏上（双屏必须这样做）。
+                            fullscreenAnchorMonitor = GetMonitorRectFromPoint(data.Pt.X, data.Pt.Y);
                             singleClickTimer?.Stop();
                             ToggleFromVideoDoubleClick();
                         }
@@ -1128,7 +1280,9 @@ public partial class MainWindow : Window
                 WindowState = WindowState.Normal;
                 Topmost = true; // 压住任务栏与其他悬浮窗
 
-                var monitor = GetMonitorRect(hwnd);
+                // 有双击锚点就按「用户点的那块屏」全屏；没有锚点（控制条按钮、快捷键等）才退回按窗口取。
+                var monitor = fullscreenAnchorMonitor ?? GetMonitorRect(hwnd);
+                fullscreenAnchorMonitor = null;
                 ApplyBounds(monitor);
 
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
@@ -1156,6 +1310,7 @@ public partial class MainWindow : Window
             else
             {
                 isTrueFullscreen = false;
+                fullscreenAnchorMonitor = null;
                 WindowState = WindowState.Normal;
                 Topmost = previousTopmost;
                 // WPF 只在 Topmost 值真的变化时才动 Win32 样式；若中途被 SetWindowPos(HWND_TOPMOST)
@@ -1216,11 +1371,26 @@ public partial class MainWindow : Window
         viewModel?.ToggleFullscreenCommand.Execute(null);
     }
 
+    /// <summary>用鼠标当前位置（屏幕物理像素）当作全屏锚点：全屏就铺到光标所在那块屏。</summary>
+    private void SetFullscreenAnchorFromCursor()
+    {
+        try
+        {
+            if (GetCursorPos(out var p))
+                fullscreenAnchorMonitor = GetMonitorRectFromPoint(p.X, p.Y);
+        }
+        catch
+        {
+            fullscreenAnchorMonitor = null;
+        }
+    }
+
     private void VideoHitArea_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ClickCount != 2)
             return;
         LogDoubleClick("透明命中层收到双击");
+        SetFullscreenAnchorFromCursor();
         ToggleFromVideoDoubleClick();
     }
 
@@ -1231,6 +1401,7 @@ public partial class MainWindow : Window
         // 双击按钮/滑块等交互控件时不触发全屏
         if (e.OriginalSource is Button or Slider or TextBox or MenuItem)
             return;
+        SetFullscreenAnchorFromCursor();
         ToggleFromVideoDoubleClick();
     }
 
